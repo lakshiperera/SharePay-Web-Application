@@ -1,5 +1,5 @@
 // src/components/auth/ProfilePage.jsx
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../context/AuthContext';
@@ -12,13 +12,22 @@ export const ProfilePage = () => {
   const { userProfile, refreshProfile } = useAuth();
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(userProfile?.name || '');
+  const [phone, setPhone] = useState(userProfile?.phone || '');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setName(userProfile?.name || '');
+    setPhone(userProfile?.phone || '');
+  }, [userProfile]);
 
   const handleSave = async () => {
     if (!name.trim()) return toast.error('Name required');
     setSaving(true);
     try {
-      await updateUserProfile(userProfile.id, { name: name.trim() });
+      await updateUserProfile(userProfile.id, {
+        name: name.trim(),
+        phone: phone.trim(),
+      });
       await refreshProfile();
       setEditing(false);
       toast.success('Profile updated!');
@@ -40,11 +49,13 @@ export const ProfilePage = () => {
       <div style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
 
         {/* Avatar */}
-        <div style={{ textAlign: 'center', padding: '20px 0' }}>
-          <Avatar name={userProfile?.name || 'U'} color={userProfile?.avatarColor} size={80}
-            style={{ margin: '0 auto 16px' }} />
-          <h2 style={{ fontSize: '22px', fontWeight: 800 }}>{userProfile?.name}</h2>
-          <p style={{ color: 'var(--text-muted)', fontSize: '14px' }}>
+        <div style={{ padding: '20px 0' }}>
+          <div style={{ textAlign: 'left', marginBottom: '16px' }}>
+            <Avatar name={userProfile?.name || 'U'} color={userProfile?.avatarColor} size={80}
+              style={{ margin: '0 auto' }} />
+          </div>
+          <h2 style={{ fontSize: '22px', fontWeight: 800, textAlign: 'left' }}>{userProfile?.name}</h2>
+          <p style={{ color: 'var(--text-muted)', fontSize: '14px', textAlign: 'left' }}>
             {userProfile?.email || userProfile?.phone}
           </p>
         </div>
@@ -56,6 +67,7 @@ export const ProfilePage = () => {
           {editing ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <Input label="Name" value={name} onChange={e => setName(e.target.value)} />
+              <Input label="Phone number" value={phone} onChange={e => setPhone(e.target.value)} />
               <div style={{ display: 'flex', gap: '8px' }}>
                 <Button fullWidth variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
                 <Button fullWidth loading={saving} onClick={handleSave}>Save</Button>
@@ -63,18 +75,18 @@ export const ProfilePage = () => {
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                 <span style={{ color: 'var(--text-muted)', fontSize: '14px' }}>Name</span>
                 <span style={{ fontWeight: 600 }}>{userProfile?.name}</span>
               </div>
               {userProfile?.email && (
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                   <span style={{ color: 'var(--text-muted)', fontSize: '14px' }}>Email</span>
                   <span style={{ fontWeight: 600 }}>{userProfile?.email}</span>
                 </div>
               )}
               {userProfile?.phone && (
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                   <span style={{ color: 'var(--text-muted)', fontSize: '14px' }}>Phone</span>
                   <span style={{ fontWeight: 600 }}>{userProfile?.phone}</span>
                 </div>

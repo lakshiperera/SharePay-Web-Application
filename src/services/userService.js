@@ -109,8 +109,9 @@ export const updateUserProfile = async (uid, data) => {
   if (data.email) {
     updateData.emailLower = normalizeEmail(data.email);
   }
-  if (data.phone) {
-    updateData.phoneNormalized = normalizePhone(data.phone);
+  if ('phone' in data) {
+    updateData.phone = data.phone ? data.phone.trim() : '';
+    updateData.phoneNormalized = data.phone ? normalizePhone(data.phone) : null;
   }
 
   await updateDoc(doc(db, 'users', uid), updateData);
