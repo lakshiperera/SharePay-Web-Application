@@ -1,8 +1,9 @@
 // src/services/expenseService.js
 import {
   collection, doc, addDoc, getDoc, getDocs, updateDoc,
-  query, where, orderBy, serverTimestamp, writeBatch, increment,
+  query, where, orderBy, serverTimestamp, writeBatch, increment, Timestamp,
 } from 'firebase/firestore';
+import { getAuth } from 'firebase/auth';
 import { db } from './firebase';
 import { recalculateBalances } from '../utils/balanceCalculator';
 import { netExpenseWithRemainingBalance } from './remainingBalanceService';
@@ -41,7 +42,7 @@ export const calculateSplits = (amount, splitType, participants) => {
 // ─── Add Expense ──────────────────────────────────────────────────────────────
 export const addExpense = async ({
   description, amount, paidBy, splitType, participants,
-  groupId = null, category, date, notes,
+  groupId = null, category, date, notes, createdBy,
 }) => {
   const splits = calculateSplits(amount, splitType, participants);
   const batch = writeBatch(db);
@@ -62,47 +63,137 @@ export const addExpense = async ({
     notes: notes || '',
     isDeleted: false,
     isSettled: false,
+    createdBy: createdBy,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
 
-  // Create balance ledger entries for each participant (with remaining balance netting)
-  // Use async loop to handle remaining balance checks
+  // Create balance ledger entries for each participant (with remaining balance and auto-netting)
   const participantProcessing = participants.map(async (p) => {
-    if (p.uid === paidBy) return null; // payer doesn't owe themselves
+    if (p.uid === paidBy) return null;
     const owedAmount = splits[p.uid] || 0;
     if (owedAmount === 0) return null;
 
-    // Check if paidBy has remaining balance owed to p.uid
+    // 1. Check for plus balance
     const netResult = await netExpenseWithRemainingBalance(paidBy, p.uid, owedAmount);
-    autoSettledParticipants[p.uid] = netResult.autoSettled;
+    
+    let finalNetAmount = netResult.netShare;
+    let netAmountConsumed = 0;
+    let autoSettledNetting = false;
+    let oldBalancesToUpdate = [];
+
+    // 2. Check for existing balance (paidBy owes p.uid)
+    if (finalNetAmount > 0) {
+      const oldBalQ = query(
+        collection(db, 'balances'),
+        where('debtorId', '==', paidBy),
+        where('creditorId', '==', p.uid),
+        where('isSettled', '==', false)
+      );
+      const oldBalSnap = await getDocs(oldBalQ);
+      
+      let remainingToNet = finalNetAmount;
+      for (const d of oldBalSnap.docs) {
+        if (remainingToNet <= 0.01) break;
+        const bal = d.data();
+        if (remainingToNet >= bal.amount - 0.01) {
+          oldBalancesToUpdate.push({ ref: d.ref, type: 'full', amount: bal.amount });
+          netAmountConsumed += bal.amount;
+          remainingToNet -= bal.amount;
+        } else {
+          oldBalancesToUpdate.push({ ref: d.ref, type: 'partial', amount: bal.amount - remainingToNet });
+          netAmountConsumed += remainingToNet;
+          remainingToNet = 0;
+        }
+      }
+      if (netAmountConsumed > 0.01) {
+        autoSettledNetting = true;
+        finalNetAmount = remainingToNet;
+      }
+    }
 
     return {
       participantUid: p.uid,
-      netAmount: netResult.netShare,
-      autoSettled: netResult.autoSettled,
+      originalAmount: owedAmount,
+      plusBalanceConsumed: netResult.consumedAmount,
+      autoSettledPlus: netResult.autoSettled,
+      netAmountConsumed,
+      autoSettledNetting,
+      finalAmount: finalNetAmount,
+      oldBalancesToUpdate
     };
   });
 
   const processedParticipants = await Promise.all(participantProcessing);
 
-  // Add balance entries for non-zero amounts
   processedParticipants.forEach(result => {
     if (!result) return;
-    if (result.netAmount <= 0.01) return; // Skip if fully netted
 
-    const ledgerRef = doc(collection(db, 'balances'));
-    // participant owes paidBy the netAmount
-    batch.set(ledgerRef, {
-      debtorId: result.participantUid,       // who owes
-      creditorId: paidBy,                    // who is owed
-      amount: result.netAmount,
-      expenseId: expenseRef.id,
-      groupId,
-      isSettled: result.autoSettled ? true : false,
-      autoSettled: result.autoSettled || false,
-      createdAt: serverTimestamp(),
+    // Apply old balance updates to batch
+    result.oldBalancesToUpdate.forEach(update => {
+      if (update.type === 'full') {
+        batch.update(update.ref, {
+          isSettled: true,
+          settledAt: Timestamp.now(),
+          autoNetSettled: true
+        });
+      } else {
+        batch.update(update.ref, {
+          amount: parseFloat(update.amount.toFixed(2)),
+          partiallyPaid: true,
+          lastPartialAt: Timestamp.now()
+        });
+      }
     });
+
+    // 1. Plus balance settlement record
+    if (result.autoSettledPlus && result.plusBalanceConsumed > 0.01) {
+      const settlementRef = doc(collection(db, 'settlements'));
+      batch.set(settlementRef, {
+        type: 'auto_plus_balance',
+        payerId: result.participantUid,
+        receiverId: paidBy,
+        amount: result.plusBalanceConsumed,
+        initialAmount: result.originalAmount,
+        netAmount: result.originalAmount - result.plusBalanceConsumed,
+        expenseId: expenseRef.id,
+        groupId: groupId || null,
+        autoSettled: true,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    // 2. Netting settlement record
+    if (result.autoSettledNetting && result.netAmountConsumed > 0.01) {
+      const settlementRef = doc(collection(db, 'settlements'));
+      batch.set(settlementRef, {
+        type: 'auto_netting',
+        payerId: result.participantUid,
+        receiverId: paidBy,
+        amount: result.netAmountConsumed,
+        initialAmount: result.originalAmount - (result.plusBalanceConsumed || 0),
+        netAmount: result.finalAmount,
+        expenseId: expenseRef.id,
+        groupId: groupId || null,
+        autoSettled: true,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    // 3. New balance entry
+    if (result.finalAmount > 0.01) {
+      const ledgerRef = doc(collection(db, 'balances'));
+      batch.set(ledgerRef, {
+        debtorId: result.participantUid,
+        creditorId: paidBy,
+        amount: parseFloat(result.finalAmount.toFixed(2)),
+        expenseId: expenseRef.id,
+        groupId,
+        isSettled: false,
+        autoSettled: false,
+        createdAt: serverTimestamp(),
+      });
+    }
   });
 
   // Update group total if group expense
@@ -155,6 +246,100 @@ export const deleteExpense = async (expenseId, groupId, amount) => {
   await batch.commit();
 };
 
+// ─── Edit Expense ─────────────────────────────────────────────────────────────
+export const editExpense = async (expenseId, updatedData, editorUid, editorName) => {
+  const batch = writeBatch(db);
+  const expenseRef = doc(db, 'expenses', expenseId);
+  const expenseSnap = await getDoc(expenseRef);
+  
+  if (!expenseSnap.exists()) throw new Error('Expense not found');
+  
+  const expense = expenseSnap.data();
+  const oldAmount = expense.amount;
+  const amountChanged = updatedData.amount && updatedData.amount !== oldAmount;
+  
+  // Extract UIDs from participants if they're objects
+  const newParticipantUids = updatedData.participants ? 
+    updatedData.participants.map(p => typeof p === 'string' ? p : p.uid).sort() :
+    null;
+  const participantsChanged = newParticipantUids && 
+    JSON.stringify(newParticipantUids) !== JSON.stringify([...expense.participantIds].sort());
+  
+  // Recalculate splits if needed
+  let newSplits = expense.splits;
+  if (amountChanged || participantsChanged) {
+    const participants = updatedData.participants || expense.participantIds.map(uid => ({ uid }));
+    const splitType = updatedData.splitType || expense.splitType;
+    const amount = updatedData.amount || expense.amount;
+    newSplits = calculateSplits(amount, splitType, 
+      participants.map(p => typeof p === 'string' ? { uid: p } : p)
+    );
+  }
+  
+  // Build edit history entry
+  const editEntry = {
+    editedBy: editorName,
+    editedByUid: editorUid,
+    editedAt: Timestamp.now(),
+  };
+  
+  // Update expense document
+  batch.update(expenseRef, {
+    ...(updatedData.description && { description: updatedData.description }),
+    ...(amountChanged && { amount: updatedData.amount }),
+    ...(updatedData.category && { category: updatedData.category }),
+    ...(updatedData.splitType && { splitType: updatedData.splitType }),
+    ...(participantsChanged && { participantIds: newParticipantUids }),
+    ...(amountChanged || participantsChanged) && { splits: newSplits },
+    editHistory: [...(expense.editHistory || []), editEntry],
+    updatedAt: serverTimestamp(),
+  });
+  
+  // If participants or amounts changed, recalculate balances
+  if (amountChanged || participantsChanged) {
+    // Delete old balance entries for this expense
+    const oldBalQ = query(collection(db, 'balances'), where('expenseId', '==', expenseId));
+    const oldBalSnap = await getDocs(oldBalQ);
+    oldBalSnap.docs.forEach(d => batch.delete(d.ref));
+    
+    // Create new balance entries
+    const paidBy = expense.paidBy;
+    const newParticipants = updatedData.participants ? 
+      updatedData.participants.map(p => typeof p === 'string' ? { uid: p } : p) :
+      expense.participantIds.map(uid => ({ uid }));
+    const newAmount = updatedData.amount || expense.amount;
+    
+    newParticipants.forEach(p => {
+      if (p.uid === paidBy) return;
+      const owed = newSplits[p.uid] || 0;
+      if (owed > 0.01) {
+        const ledgerRef = doc(collection(db, 'balances'));
+        batch.set(ledgerRef, {
+          debtorId: p.uid,
+          creditorId: paidBy,
+          amount: owed,
+          expenseId: expenseId,
+          groupId: expense.groupId,
+          isSettled: false,
+          autoSettled: false,
+          createdAt: serverTimestamp(),
+        });
+      }
+    });
+    
+    // Update group total if changed
+    if (expense.groupId && amountChanged) {
+      const amountDiff = newAmount - oldAmount;
+      batch.update(doc(db, 'groups', expense.groupId), {
+        totalExpenses: increment(amountDiff),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+  
+  await batch.commit();
+};
+
 // ─── Get User Balances ────────────────────────────────────────────────────────
 export const getUserBalances = async (uid) => {
   // What others owe me
@@ -177,5 +362,65 @@ export const getUserBalances = async (uid) => {
   const creditorEntries = creditorSnap.docs.map(d => ({ id: d.id, ...d.data() }));
   const debtorEntries = debtorSnap.docs.map(d => ({ id: d.id, ...d.data() }));
 
-  return recalculateBalances(uid, creditorEntries, debtorEntries);
+  const balances = recalculateBalances(uid, creditorEntries, debtorEntries);
+
+  // Build per-friend expenseId lists from raw balance ledger entries
+  const expenseIdsByFriend = {};
+  [...creditorEntries, ...debtorEntries].forEach(entry => {
+    const otherUid = entry.creditorId === uid ? entry.debtorId : entry.creditorId;
+    if (!expenseIdsByFriend[otherUid]) expenseIdsByFriend[otherUid] = [];
+    if (entry.expenseId && !expenseIdsByFriend[otherUid].includes(entry.expenseId)) {
+      expenseIdsByFriend[otherUid].push(entry.expenseId);
+    }
+  });
+
+  // Fetch expense descriptions and dates for all expenseIds
+  const allExpenseIds = [...new Set(Object.values(expenseIdsByFriend).flat())];
+  const expenseDescMap = {}; // { expenseId: description }
+  const expenseDateMap = {}; // { expenseId: date }
+  if (allExpenseIds.length > 0) {
+    await Promise.all(allExpenseIds.map(async (eid) => {
+      const snap = await getDoc(doc(db, 'expenses', eid));
+      if (snap.exists()) {
+        const data = snap.data();
+        expenseDescMap[eid] = data.description || '';
+        expenseDateMap[eid] = data.date ? new Date(data.date) : null;
+      }
+    }));
+  }
+
+  const balancesWithDescriptions = {};
+  for (const [otherUid, amount] of Object.entries(balances)) {
+    const eids = expenseIdsByFriend[otherUid] || [];
+    // Build array of { expenseId, description } for linked expense chips
+    const expenseLinks = eids.map(eid => ({
+      expenseId: eid,
+      description: expenseDescMap[eid] || '',
+    })).filter(e => e.description);
+
+    // Oldest expense date
+    let oldestDate = null;
+    eids.forEach(eid => {
+      const date = expenseDateMap[eid];
+      if (date) {
+        if (!oldestDate || date < oldestDate) {
+          oldestDate = date;
+        }
+      }
+    });
+
+    // Backward-compat: description = most recent expense desc
+    const description = expenseLinks.length > 0 ? expenseLinks[expenseLinks.length - 1].description : '';
+
+    balancesWithDescriptions[otherUid] = {
+      amount,
+      description,
+      expenseDate: oldestDate,
+      expenseIds: eids,
+      expenseLinks, // [{ expenseId, description }]
+    };
+  }
+
+
+  return balancesWithDescriptions;
 };

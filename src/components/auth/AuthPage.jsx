@@ -1,58 +1,57 @@
 // src/components/auth/AuthPage.jsx
-import React, { useState, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState } from 'react';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { Button, Input, Divider } from '../common/UI';
+import { Button, Input } from '../common/UI';
 import {
-  loginWithEmail, registerWithEmail,
-  setupRecaptcha, sendOtp, verifyOtp,
+  loginWithEmail, registerWithEmail, signInWithGoogle, signInWithApple,
 } from '../../services/authService';
 
 const TAB = { LOGIN: 'login', REGISTER: 'register' };
-const PHONE_STEP = { INPUT: 'input', OTP: 'otp' };
 
 export const AuthPage = () => {
   const navigate = useNavigate();
   const [tab, setTab] = useState(TAB.LOGIN);
-  const [mode, setMode] = useState('email'); // 'email' | 'phone'
-  const [phoneStep, setPhoneStep] = useState(PHONE_STEP.INPUT);
   const [loading, setLoading] = useState(false);
-  const recaptchaRef = useRef(null);
 
   // Form state
-  const [form, setForm] = useState({ name: '', email: '', password: '', phone: '', otp: '' });
+  const [form, setForm] = useState({ name: '', phone: '', email: '', password: '', confirmPassword: '' });
   const [errors, setErrors] = useState({});
-
-  const set = (key, val) => setForm(f => ({ ...f, [key]: val }));
 
   const validate = () => {
     const e = {};
-    if (mode === 'email') {
-      if (tab === TAB.REGISTER && !form.name.trim()) e.name = 'Name required';
-      if (!form.email.includes('@')) e.email = 'Valid email required';
-      if (form.password.length < 6) e.password = 'Min 6 characters';
-    } else {
-      if (phoneStep === PHONE_STEP.INPUT && !form.phone.match(/^\+\d{8,15}$/)) {
-        e.phone = 'Include country code (e.g. +94771234567)';
-      }
-      if (phoneStep === PHONE_STEP.OTP && form.otp.length !== 6) {
-        e.otp = '6-digit OTP required';
-      }
+    if (!form.email.includes('@')) e.email = 'Valid email required';
+    if (form.password.length < 6) e.password = 'Min 6 characters';
+    if (tab === TAB.REGISTER) {
+      if (!form.name.trim()) e.name = 'Name required';
+      if (!form.phone.trim()) e.phone = 'Phone required';
+      if (form.password !== form.confirmPassword) e.confirmPassword = 'Passwords do not match';
     }
     setErrors(e);
     return Object.keys(e).length === 0;
   };
 
-  const handleEmailSubmit = async () => {
+  const [searchParams] = useSearchParams();
+  const inviteToken = searchParams.get('invite');
+
+  const handleEmailSubmit = async (e) => {
+    e.preventDefault();
     if (!validate()) return;
     setLoading(true);
     try {
       if (tab === TAB.LOGIN) {
         await loginWithEmail({ email: form.email, password: form.password });
+        toast.success('Logged in successfully!');
       } else {
-        await registerWithEmail({ name: form.name, email: form.email, password: form.password });
+        await registerWithEmail({ name: form.name, email: form.email, password: form.password, phone: form.phone });
+        toast.success('Account created successfully!');
       }
-      navigate('/dashboard');
+
+      if (inviteToken) {
+        navigate(`/invite?invite=${inviteToken}`);
+      } else {
+        navigate('/dashboard');
+      }
     } catch (err) {
       toast.error(err.message.replace('Firebase: ', '').replace(/\(.*\)/, ''));
     } finally {
@@ -60,32 +59,44 @@ export const AuthPage = () => {
     }
   };
 
-  const handleSendOtp = async () => {
-    if (!validate()) return;
+  const handleGoogleSignIn = async () => {
     setLoading(true);
     try {
-      setupRecaptcha('recaptcha-container');
-      await sendOtp(form.phone);
-      setPhoneStep(PHONE_STEP.OTP);
-      toast.success('OTP sent!');
+      const user = await signInWithGoogle();
+      toast.success('Signed in with Google!');
+      if (inviteToken) {
+        navigate(`/invite?invite=${inviteToken}`);
+      } else {
+        navigate('/onboarding');
+      }
     } catch (err) {
-      toast.error('Failed to send OTP. Check phone number.');
+      toast.error('Google sign-in failed');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleVerifyOtp = async () => {
-    if (!validate()) return;
+  const handleAppleSignIn = async () => {
     setLoading(true);
     try {
-      await verifyOtp(form.otp);
-      navigate('/dashboard');
+      const user = await signInWithApple();
+      toast.success('Signed in with Apple!');
+      if (inviteToken) {
+        navigate(`/invite?invite=${inviteToken}`);
+      } else {
+        navigate('/onboarding');
+      }
     } catch (err) {
-      toast.error('Invalid OTP. Try again.');
+      toast.error('Apple sign-in failed');
     } finally {
       setLoading(false);
     }
+  };
+
+  const switchTab = (newTab) => {
+    setTab(newTab);
+    setErrors({});
+    setForm({ name: '', phone: '', email: '', password: '', confirmPassword: '' });
   };
 
   return (
@@ -94,18 +105,26 @@ export const AuthPage = () => {
       alignItems: 'center', justifyContent: 'center',
       padding: '24px', background: 'var(--bg)',
     }}>
-      <div style={{ width: '100%', maxWidth: '380px' }}>
-        {/* Logo */}
+      <div style={{ width: '100%', maxWidth: '420px' }}>
+        {/* Logo Header */}
         <div style={{ textAlign: 'center', marginBottom: '40px' }}>
-          <div style={{
-            width: 64, height: 64, borderRadius: '20px',
-            background: 'linear-gradient(135deg, var(--primary), #0d8c3c)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontSize: '30px', margin: '0 auto 16px',
-            boxShadow: '0 8px 32px rgba(29,185,84,0.3)',
-          }}>🍽️</div>
-          <h1 style={{ fontSize: '26px', fontWeight: 800, marginBottom: '4px' }}>SplitEasy</h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: '14px' }}>Split bills, not friendships</p>
+          <img
+            src="/img/logo.png"
+            alt="SplitEasy"
+            style={{
+              
+              height: '250px',
+              margin: '0 auto 8px',
+              display: 'block',
+            }}
+          />
+          <p style={{
+            fontSize: '13px',
+            color: 'var(--text-muted)',
+            textAlign: 'center',
+          }}>
+            
+          </p>
         </div>
 
         {/* Tabs */}
@@ -114,7 +133,7 @@ export const AuthPage = () => {
           borderRadius: '12px', padding: '4px', marginBottom: '24px',
         }}>
           {[TAB.LOGIN, TAB.REGISTER].map(t => (
-            <button key={t} onClick={() => { setTab(t); setErrors({}); }}
+            <button key={t} onClick={() => switchTab(t)}
               style={{
                 flex: 1, padding: '10px', borderRadius: '10px', fontWeight: 600,
                 fontSize: '14px', transition: 'all 0.2s',
@@ -128,75 +147,121 @@ export const AuthPage = () => {
           ))}
         </div>
 
-        {/* Mode toggle */}
-        <div style={{ display: 'flex', gap: '8px', marginBottom: '20px' }}>
-          {['email', 'phone'].map(m => (
-            <button key={m} onClick={() => { setMode(m); setPhoneStep(PHONE_STEP.INPUT); setErrors({}); }}
-              style={{
-                flex: 1, padding: '10px', borderRadius: '10px', fontSize: '13px', fontWeight: 600,
-                background: mode === m ? 'var(--primary)22' : 'transparent',
-                color: mode === m ? 'var(--primary)' : 'var(--text-muted)',
-                border: `1px solid ${mode === m ? 'var(--primary)' : 'var(--border)'}`,
-                cursor: 'pointer',
-              }}>
-              {m === 'email' ? '📧 Email' : '📱 Phone'}
-            </button>
-          ))}
-        </div>
-
         {/* Form */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          {mode === 'email' ? (
-            <>
-              {tab === TAB.REGISTER && (
-                <Input label="Full Name" placeholder="Your name" value={form.name}
-                  onChange={e => set('name', e.target.value)} error={errors.name} />
-              )}
-              <Input label="Email" type="email" placeholder="you@email.com" value={form.email}
-                onChange={e => set('email', e.target.value)} error={errors.email} />
-              <Input label="Password" type="password" placeholder="••••••••" value={form.password}
-                onChange={e => set('password', e.target.value)} error={errors.password} />
-              <Button fullWidth loading={loading} onClick={handleEmailSubmit} size="lg" style={{ marginTop: '8px' }}>
-                {tab === TAB.LOGIN ? 'Login' : 'Create Account'}
-              </Button>
-            </>
-          ) : (
-            <>
-              {phoneStep === PHONE_STEP.INPUT ? (
-                <>
-                  <Input label="Phone Number" placeholder="+94 77 123 4567" value={form.phone}
-                    onChange={e => set('phone', e.target.value)} error={errors.phone}
-                    type="tel" />
-                  <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                    Include country code. Sri Lanka: +94
-                  </p>
-                  <Button fullWidth loading={loading} onClick={handleSendOtp} size="lg">
-                    Send OTP
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <div style={{ textAlign: 'center', marginBottom: '8px' }}>
-                    <p style={{ color: 'var(--text-muted)', fontSize: '14px' }}>
-                      OTP sent to {form.phone}
-                    </p>
-                  </div>
-                  <Input label="Enter OTP" placeholder="123456" value={form.otp}
-                    onChange={e => set('otp', e.target.value)} error={errors.otp}
-                    type="number" maxLength={6} style={{ letterSpacing: '8px', textAlign: 'center', fontSize: '20px' }} />
-                  <Button fullWidth loading={loading} onClick={handleVerifyOtp} size="lg">
-                    Verify OTP
-                  </Button>
-                  <Button fullWidth variant="ghost" onClick={() => setPhoneStep(PHONE_STEP.INPUT)}>
-                    Change number
-                  </Button>
-                </>
-              )}
-            </>
+        <form onSubmit={handleEmailSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          {tab === TAB.REGISTER && (
+            <Input
+              label="Username"
+              type="text"
+              placeholder="Username"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              error={errors.name}
+            />
           )}
+
+          {tab === TAB.REGISTER && (
+            <Input
+              label="Phone Number"
+              type="tel"
+              placeholder="+94 77 123 4567"
+              value={form.phone}
+              onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              error={errors.phone}
+            />
+          )}
+
+          <Input
+            label="Email"
+            type="email"
+            placeholder="Enter your email"
+            value={form.email}
+            onChange={(e) => setForm({ ...form, email: e.target.value })}
+            error={errors.email}
+          />
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+            <label style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-soft)' }}>
+              Password
+            </label>
+            {tab === TAB.LOGIN && (
+              <Link
+                to="/reset"
+                style={{
+                  fontSize: '13px',
+                  color: 'var(--primary)',
+                  fontWeight: '500',
+                  textDecoration: 'none',
+                }}
+              >
+                Forgot password?
+              </Link>
+            )}
+          </div>
+
+          <Input
+            type="password"
+            placeholder="Enter your password"
+            value={form.password}
+            onChange={(e) => setForm({ ...form, password: e.target.value })}
+            error={errors.password}
+          />
+{tab === TAB.REGISTER && (
+            <Input
+              label="Confirm Password"
+              type="password"
+              placeholder="Re-enter your password"
+              value={form.confirmPassword}
+              onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })}
+              error={errors.confirmPassword}
+            />
+          )}
+          
+
+          <Button
+            fullWidth
+            loading={loading}
+            type="submit"
+            style={{ marginTop: '8px' }}
+          >
+            {tab === TAB.LOGIN ? 'Sign In' : 'Create Account'}
+          </Button>
+        </form>
+
+        {/* Divider */}
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          margin: '24px 0',
+          gap: '12px',
+        }}>
+          <div style={{ flex: 1, height: '1px', background: 'var(--border)' }} />
+          <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>or</span>
+          <div style={{ flex: 1, height: '1px', background: 'var(--border)' }} />
         </div>
 
-        <div id="recaptcha-container" ref={recaptchaRef} />
+        {/* Google Sign-In */}
+        <Button
+          fullWidth
+          variant="outline"
+          loading={loading}
+          onClick={handleGoogleSignIn}
+          style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}
+        >
+          <span style={{ fontSize: '18px' }}>🔵</span>
+          Continue with Google
+        </Button>
+
+        <Button
+          fullWidth
+          variant="outline"
+          loading={loading}
+          onClick={handleAppleSignIn}
+          style={{ display: 'flex', gap: '8px', justifyContent: 'center', marginTop: '12px' }}
+        >
+          <span style={{ fontSize: '18px' }}></span>
+          Continue with Apple
+        </Button>
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 // src/services/userService.js
 import {
   doc, getDoc, updateDoc, collection,
-  query, where, getDocs, orderBy, serverTimestamp,
+  query, where, getDocs, serverTimestamp, writeBatch
 } from 'firebase/firestore';
 import { db } from './firebase';
 
@@ -32,14 +32,12 @@ export const searchUsersByEmail = async (email) => {
   const emailLower = normalizeEmail(email);
   if (!emailLower) return [];
 
-  // Search normalized email first for case-insensitive matching.
   const normalizedQuery = query(collection(db, 'users'), where('emailLower', '==', emailLower));
   let snap = await getDocs(normalizedQuery);
   if (!snap.empty) {
     return snap.docs.map(d => ({ id: d.id, ...d.data() }));
   }
 
-  // Fallback to raw email field for older documents without normalized metadata.
   const fallbackQuery = query(collection(db, 'users'), where('email', '==', email.trim()));
   snap = await getDocs(fallbackQuery);
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -64,8 +62,6 @@ export const searchUsersByName = async (name) => {
   const nameLower = normalizeName(name);
   if (!nameLower) return [];
 
-  // Use a case-insensitive prefix search over normalized name metadata.
-  // Note: Removed orderBy to avoid requiring composite indexes.
   const q = query(
     collection(db, 'users'),
     where('nameLower', '>=', nameLower),
@@ -76,7 +72,6 @@ export const searchUsersByName = async (name) => {
     return snap.docs.map(d => ({ id: d.id, ...d.data() }));
   }
 
-  // Fallback: exact raw name match for legacy records.
   const fallbackQuery = query(collection(db, 'users'), where('name', '==', name.trim()));
   snap = await getDocs(fallbackQuery);
   return snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -114,4 +109,57 @@ export const updateUserProfile = async (uid, data) => {
   }
 
   await updateDoc(doc(db, 'users', uid), updateData);
+};
+
+export const linkGhostAccount = async (ghostId, newUid) => {
+  try {
+    const batch = writeBatch(db);
+    
+    // Update groups where memberIds contains ghostId
+    const groupsQuery = query(collection(db, 'groups'), where('memberIds', 'array-contains', ghostId));
+    const groupsSnap = await getDocs(groupsQuery);
+    groupsSnap.forEach(groupDoc => {
+      const data = groupDoc.data();
+      const newMembers = data.memberIds.filter(id => id !== ghostId);
+      if (!newMembers.includes(newUid)) {
+        newMembers.push(newUid);
+      }
+      batch.update(groupDoc.ref, { memberIds: newMembers });
+    });
+
+    // Update expenses where participantIds contains ghostId
+    const expensesQuery = query(collection(db, 'expenses'), where('participantIds', 'array-contains', ghostId));
+    const expensesSnap = await getDocs(expensesQuery);
+    expensesSnap.forEach(expDoc => {
+      const data = expDoc.data();
+      const updates = {};
+      
+      if (data.participantIds) {
+        const newParticipants = data.participantIds.filter(id => id !== ghostId);
+        if (!newParticipants.includes(newUid)) {
+          newParticipants.push(newUid);
+        }
+        updates.participantIds = newParticipants;
+      }
+      
+      if (data.paidBy === ghostId) {
+        updates.paidBy = newUid;
+      }
+      
+      if (data.splits && data.splits[ghostId] !== undefined) {
+        const newSplits = { ...data.splits };
+        newSplits[newUid] = newSplits[ghostId];
+        delete newSplits[ghostId];
+        updates.splits = newSplits;
+      }
+      
+      if (Object.keys(updates).length > 0) {
+        batch.update(expDoc.ref, updates);
+      }
+    });
+
+    await batch.commit();
+  } catch (err) {
+    console.error('Error linking ghost account:', err);
+  }
 };

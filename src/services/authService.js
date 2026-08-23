@@ -9,21 +9,36 @@ import {
   signInWithPhoneNumber,
   signInWithCredential,
   GoogleAuthProvider,
+  OAuthProvider,
   signInWithPopup,
+  sendPasswordResetEmail as firebaseSendPasswordResetEmail,
 } from 'firebase/auth';
 import { doc, setDoc, getDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './firebase';
 
 // ─── Email/Password Auth ────────────────────────────────────────────────────
 
-export const registerWithEmail = async ({ name, email, password }) => {
+export const registerWithEmail = async ({ name, email, password, phone }) => {
   const cred = await createUserWithEmailAndPassword(auth, email, password);
   await updateProfile(cred.user, { displayName: name });
-  await createUserDocument(cred.user, { name, email });
+  await createUserDocument(cred.user, { name, email, phone, profileComplete: true });
   return cred.user;
 };
 
 export const loginWithEmail = async ({ email, password }) => {
+  const cred = await signInWithEmailAndPassword(auth, email, password);
+  return cred.user;
+};
+
+// Aliases for consistency with auth components
+export const signUpWithEmail = async (email, password, name) => {
+  const cred = await createUserWithEmailAndPassword(auth, email, password);
+  await updateProfile(cred.user, { displayName: name });
+  await createUserDocument(cred.user, { name, email, profileComplete: true });
+  return cred.user;
+};
+
+export const signInWithEmail = async (email, password) => {
   const cred = await signInWithEmailAndPassword(auth, email, password);
   return cred.user;
 };
@@ -84,9 +99,35 @@ export const signInWithGoogle = async () => {
   return user;
 };
 
+export const signInWithApple = async () => {
+  const provider = new OAuthProvider('apple.com');
+  provider.setCustomParameters({
+    prompt: 'select_account',
+  });
+  const result = await signInWithPopup(auth, provider);
+  const user = result.user;
+
+  const userDoc = await getDoc(doc(db, 'users', user.uid));
+  if (!userDoc.exists()) {
+    await createUserDocument(user, {
+      name: user.displayName || user.email || 'Apple User',
+      email: user.email,
+      photoURL: user.photoURL,
+    });
+  }
+
+  return user;
+};
+
 // ─── Sign Out ────────────────────────────────────────────────────────────────
 
 export const logOut = () => signOut(auth);
+
+// ─── Password Reset ──────────────────────────────────────────────────────────
+
+export const sendPasswordResetEmail = async (email) => {
+  await firebaseSendPasswordResetEmail(auth, email);
+};
 
 // ─── User Document ───────────────────────────────────────────────────────────
 
@@ -109,6 +150,7 @@ export const createUserDocument = async (user, extra = {}) => {
       phoneNormalized: phone ? phone.replace(/[^\d+]/g, '') : null,
       photoURL,
       avatarColor: generateAvatarColor(),
+      profileComplete: extra.profileComplete !== undefined ? extra.profileComplete : false,
       totalOwed: 0,
       totalOwes: 0,
       createdAt: serverTimestamp(),

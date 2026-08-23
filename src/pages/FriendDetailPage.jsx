@@ -8,8 +8,10 @@ import { recordSettlement } from '../services/settlementService';
 import { getRemainingBalanceAmount } from '../services/remainingBalanceService';
 import { formatCurrency, EXPENSE_CATEGORIES } from '../utils/balanceCalculator';
 import { Card, Avatar, Button, Spinner, EmptyState, Modal, PageHeader, Input } from '../components/common/UI';
+import { ExpenseLinks } from '../components/common/ExpenseLinks';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
+
 
 export const FriendDetailPage = () => {
   const { id: friendId } = useParams();
@@ -20,6 +22,7 @@ export const FriendDetailPage = () => {
   const [friend, setFriend] = useState(null);
   const [balance, setBalance] = useState(0);
   const [remainingBalance, setRemainingBalance] = useState(0);
+  const [expenseLinks, setExpenseLinks] = useState([]);
   const [expenses, setExpenses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [settlingUp, setSettlingUp] = useState(false);
@@ -40,7 +43,10 @@ export const FriendDetailPage = () => {
 
         // Fetch balance and remaining balance
         const balances = await getUserBalances(currentUser.uid);
-        setBalance(balances[friendId] || 0);
+        const balanceData = balances[friendId] || { amount: 0 };
+        setBalance(balanceData.amount || 0);
+        setExpenseLinks(balanceData.expenseLinks || []);
+
         
         const rbAmount = await getRemainingBalanceAmount(currentUser.uid, friendId);
         setRemainingBalance(rbAmount);
@@ -92,7 +98,8 @@ export const FriendDetailPage = () => {
       
       // Refresh balance, remaining balance and expenses
       const balances = await getUserBalances(currentUser.uid);
-      setBalance(balances[friendId] || 0);
+      const balanceData = balances[friendId] || { amount: 0 };
+      setBalance(balanceData.amount || 0);
       
       const rbAmount = await getRemainingBalanceAmount(currentUser.uid, friendId);
       setRemainingBalance(rbAmount);
@@ -178,6 +185,12 @@ export const FriendDetailPage = () => {
               }}>
                 {formatCurrency(Math.abs(balance))}
               </p>
+              <ExpenseLinks
+                expenseLinks={expenseLinks}
+                totalAmount={balance}
+                color={owesMe ? 'var(--primary)' : 'var(--danger)'}
+                showTotal={expenseLinks.length > 1}
+              />
               {Math.abs(remainingBalance) > 0.01 && (
                 <p style={{ 
                   color: '#2196F3', 
@@ -192,14 +205,15 @@ export const FriendDetailPage = () => {
             </div>
           )}
 
+
           {/* Settle Up Button */}
-          {!settled && (
+          {!settled && !owesMe && (
             <Button 
               onClick={() => {
                 setSettleAmount(formatCurrency(Math.abs(balance)).replace(/[^\d.]/g, ''));
                 setShowSettleModal(true);
               }}
-              variant={owesMe ? 'primary' : 'danger'}
+              variant="danger"
               fullWidth
               style={{ marginBottom: '12px' }}
             >
