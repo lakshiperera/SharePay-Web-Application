@@ -276,13 +276,16 @@ export const FriendDetailPage = () => {
                         </p>
                       </div>
                       <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                        <p style={{ fontWeight: 700, fontSize: '14px' }}>
+                        <p style={{ fontWeight: 700, fontSize: '14px', ...(exp.isSettled === true ? { textDecoration: 'line-through', color: 'var(--text-muted)' } : {}) }}>
                           {formatCurrency(exp.paidBy === currentUser.uid ? currentUserShare : friendShare)}
                         </p>
                         <p style={{ 
                           fontSize: '11px', 
-                          color: exp.paidBy === currentUser.uid ? 'var(--danger)' : 'var(--primary)',
-                          marginTop: '2px'
+                          marginTop: '2px',
+                          ...(exp.isSettled === true
+                            ? { textDecoration: 'line-through', color: 'var(--text-muted)' }
+                            : { color: exp.paidBy === currentUser.uid ? 'var(--danger)' : 'var(--primary)' }
+                          )
                         }}>
                           {exp.paidBy === currentUser.uid ? 'you spent' : 'they spent'}
                         </p>

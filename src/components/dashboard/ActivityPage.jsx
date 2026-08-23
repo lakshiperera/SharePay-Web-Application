@@ -229,10 +229,10 @@ export const ActivityPage = () => {
                         </p>
                       </div>
                       <div style={{ textAlign: 'right' }}>
-                        <p style={{ fontWeight: 700, fontSize: '14px', color: myNet > 0 ? 'var(--primary)' : 'var(--danger)' }}>
+                        <p style={{ fontWeight: 700, fontSize: '14px', color: myNet > 0 ? 'var(--primary)' : 'var(--danger)', ...(item.isSettled === true ? { textDecoration: 'line-through', color: 'var(--text-muted)' } : {}) }}>
                           {myNet > 0 ? '+' : ''}{formatCurrency(myNet)}
                         </p>
-                        <p style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{formatCurrency(item.amount)} total</p>
+                        <p style={{ fontSize: '11px', marginTop: '2px', ...(item.isSettled === true ? { textDecoration: 'line-through', color: 'var(--text-muted)' } : { color: 'var(--text-muted)' }) }}>{formatCurrency(item.amount)} total</p>
                       </div>
                     </div>
                   </Card>
@@ -254,15 +254,12 @@ export const ActivityPage = () => {
                         <p style={{ fontWeight: 600, fontSize: '14px' }}>
                           {item.direction === 'paid' ? `You paid ${other?.name}` : `${other?.name} paid you`}
                         </p>
-                        <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                          Settlement · {item.createdAt ? format(new Date(item.createdAt.seconds * 1000), 'MMM d, yyyy') : ''}
-                        </p>
-                        {item.expenseId && (
-                          <SingleExpenseLink
-                            expenseId={item.expenseId}
-                            color="var(--primary)"
-                          />
-                        )}
+                        <div style={{ fontSize: '12px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                          {item.expenseId
+                            ? <SingleExpenseLink expenseId={item.expenseId} color="var(--primary)" />
+                            : null}
+                          {item.createdAt ? `· ${format(new Date(item.createdAt.seconds * 1000), 'MMM d, yyyy')}` : ''}
+                        </div>
                         {item.type === 'auto_plus_balance' && (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '6px' }}>
                             <span style={{

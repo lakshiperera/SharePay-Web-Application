@@ -446,8 +446,8 @@ export const GroupDetail = () => {
                         </p>
                       </div>
                       <div style={{ textAlign: 'right' }}>
-                        <p style={{ fontWeight: 700, margin: 0 }}>{formatCurrency(exp.amount)}</p>
-                        <p style={{ fontSize: '12px', color: iPaid ? 'var(--primary)' : 'var(--danger)', margin: '4px 0 0 0' }}>
+                        <p style={{ fontWeight: 700, margin: 0, ...(exp.isSettled === true ? { textDecoration: 'line-through', color: 'var(--text-muted)' } : {}) }}>{formatCurrency(exp.amount)}</p>
+                        <p style={{ fontSize: '12px', margin: '4px 0 0 0', ...(exp.isSettled === true ? { textDecoration: 'line-through', color: 'var(--text-muted)' } : { color: iPaid ? 'var(--primary)' : 'var(--danger)' }) }}>
                           {iPaid ? `+${formatCurrency(exp.amount - myShare)}` : `-${formatCurrency(myShare)}`}
                         </p>
                       </div>

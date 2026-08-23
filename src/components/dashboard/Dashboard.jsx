@@ -573,10 +573,11 @@ export const Dashboard = () => {
                       <p style={{
                         fontWeight: 700, fontSize: '14px',
                         color: myNet > 0 ? 'var(--primary)' : 'var(--danger)',
+                        ...(exp.isSettled === true ? { textDecoration: 'line-through', color: 'var(--text-muted)' } : {}),
                       }}>
                         {myNet > 0 ? '+' : ''}{formatCurrency(myNet)}
                       </p>
-                      <p style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                      <p style={{ fontSize: '11px', marginTop: '2px', ...(exp.isSettled === true ? { textDecoration: 'line-through', color: 'var(--text-muted)' } : { color: 'var(--text-muted)' }) }}>
                         {iPaid ? 'you paid' : 'you owe'}
                       </p>
                     </div>
