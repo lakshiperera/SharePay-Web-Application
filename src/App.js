@@ -3,9 +3,14 @@ import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { BottomNav } from './components/common/BottomNav';
-import { AuthPage } from './components/auth/AuthPage';
+import { useIsMobile } from './hooks/useIsMobile';
+import { DesktopLayout } from './components/layout/DesktopLayout';
+import { MobileLayout } from './components/layout/MobileLayout';
+import { OnboardingPage } from './components/auth/OnboardingPage';
+import { ResetPasswordPage } from './components/auth/ResetPasswordPage';
 import { ProfilePage } from './components/auth/ProfilePage';
+import { Login } from './components/auth/Login';
+import { Register } from './components/auth/Register';
 import { Dashboard } from './components/dashboard/Dashboard';
 import { ActivityPage } from './components/dashboard/ActivityPage';
 import { GroupsPage } from './components/groups/GroupsPage';
@@ -14,6 +19,7 @@ import { AddExpense } from './components/expenses/AddExpense';
 import { ExpenseDetail } from './components/expenses/ExpenseDetail';
 import { FriendsPage } from './components/friends/FriendsPage';
 import { FriendDetailPage } from './pages/FriendDetailPage';
+import { InvitePage } from './pages/InvitePage';
 import { Spinner } from './components/common/UI';
 import './styles/globals.css';
 
@@ -24,7 +30,7 @@ const ProtectedRoute = ({ children }) => {
       <Spinner size={40} color="var(--primary)" />
     </div>
   );
-  return currentUser ? children : <Navigate to="/auth" replace />;
+  return currentUser ? children : <Navigate to="/" replace />;
 };
 
 const PublicRoute = ({ children }) => {
@@ -33,20 +39,30 @@ const PublicRoute = ({ children }) => {
   return currentUser ? <Navigate to="/dashboard" replace /> : children;
 };
 
-const AppLayout = ({ children }) => (
-  <div style={{ maxWidth: '480px', margin: '0 auto', minHeight: '100vh', position: 'relative' }}>
-    {children}
-    <BottomNav />
-  </div>
-);
+const AppContent = ({ children }) => {
+  const isMobile = useIsMobile();
+
+  if (isMobile) {
+    return <MobileLayout>{children}</MobileLayout>;
+  }
+
+  return <DesktopLayout>{children}</DesktopLayout>;
+};
 
 function AppRoutes() {
   return (
     <Routes>
-      <Route path="/auth" element={<PublicRoute><AuthPage /></PublicRoute>} />
+      {/* Canonical auth entry — Login is the primary landing page */}
+      <Route path="/" element={<PublicRoute><Login /></PublicRoute>} />
+      <Route path="/login" element={<PublicRoute><Login /></PublicRoute>} />
+      <Route path="/register" element={<PublicRoute><Register /></PublicRoute>} />
+      {/* Invite page is public (shows preview) but also works when authenticated */}
+      <Route path="/invite/:token" element={<InvitePage />} />
+      <Route path="/reset" element={<PublicRoute><ResetPasswordPage /></PublicRoute>} />
+      <Route path="/onboarding" element={<ProtectedRoute><OnboardingPage /></ProtectedRoute>} />
       <Route path="/*" element={
         <ProtectedRoute>
-          <AppLayout>
+          <AppContent>
             <Routes>
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/groups" element={<GroupsPage />} />
@@ -59,7 +75,7 @@ function AppRoutes() {
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/" element={<Navigate to="/dashboard" replace />} />
             </Routes>
-          </AppLayout>
+          </AppContent>
         </ProtectedRoute>
       } />
     </Routes>
@@ -75,7 +91,7 @@ export default function App() {
           position="top-center"
           toastOptions={{
             style: {
-              background: 'var(--bg-card)',
+              background: 'var(--surface)',
               color: 'var(--text)',
               border: '1px solid var(--border)',
               borderRadius: '12px',
@@ -89,3 +105,4 @@ export default function App() {
     </BrowserRouter>
   );
 }
+

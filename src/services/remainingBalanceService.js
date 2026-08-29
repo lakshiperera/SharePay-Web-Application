@@ -203,7 +203,7 @@ export const checkAndAutoSettle = async (fromUid, toUid, debtAmount) => {
     const rbData = rbDoc.data();
     const rbAmount = rbData.amount || 0;
 
-    if (rbAmount >= debtAmount + 0.01) {
+    if (rbAmount >= debtAmount - 0.01) {
       // Remaining balance is enough to cover debt
       const leftover = rbAmount - debtAmount;
       
@@ -230,17 +230,17 @@ export const checkAndAutoSettle = async (fromUid, toUid, debtAmount) => {
  */
 export const netExpenseWithRemainingBalance = async (payerUid, participantUid, shareAmount) => {
   try {
-    // Check if payerUid has remaining balance owed TO participantUid
+    // Check if participantUid has remaining balance owed FROM payerUid (i.e. participant overpaid payer)
     const q = query(
       collection(db, 'remainingBalances'),
-      where('fromUid', '==', payerUid),
-      where('toUid', '==', participantUid),
+      where('fromUid', '==', participantUid),
+      where('toUid', '==', payerUid),
       where('resolved', '==', false)
     );
     const snap = await getDocs(q);
 
     if (snap.docs.length === 0) {
-      return { netShare: shareAmount, autoSettled: false, message: '' };
+      return { netShare: shareAmount, autoSettled: false, message: '', consumedAmount: 0 };
     }
 
     const rbDoc = snap.docs[0];
@@ -264,16 +264,16 @@ export const netExpenseWithRemainingBalance = async (payerUid, participantUid, s
         await resolveRemainingBalance(rbDoc.id, 0);
       }
       
-      return { netShare: 0, autoSettled: true, message: 'Expense auto-settled' };
+      return { netShare: 0, autoSettled: true, message: 'Expense auto-settled', consumedAmount: shareAmount };
     } else {
       // Partially covered
       // Resolve the remaining balance as fully consumed
       await resolveRemainingBalance(rbDoc.id, 0);
       
-      return { netShare: parseFloat(netShare.toFixed(2)), autoSettled: true, message: 'Partially auto-settled' };
+      return { netShare: parseFloat(netShare.toFixed(2)), autoSettled: true, message: 'Partially auto-settled', consumedAmount: rbAmount };
     }
   } catch (err) {
     console.error('Error netting expense with remaining balance:', err);
-    return { netShare: shareAmount, autoSettled: false, message: '' };
+    return { netShare: shareAmount, autoSettled: false, message: '', consumedAmount: 0 };
   }
 };

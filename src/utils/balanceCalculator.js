@@ -71,30 +71,32 @@ export const getInitials = (name = '') => {
     .slice(0, 2);
 };
 
-export const EXPENSE_CATEGORIES = [
-  { value: 'food', label: 'Food & Drink', emoji: '🍔' },
-  { value: 'transport', label: 'Transport', emoji: '🚗' },
-  { value: 'shopping', label: 'Shopping', emoji: '🛍️' },
-  { value: 'entertainment', label: 'Entertainment', emoji: '🎬' },
-  { value: 'utilities', label: 'Utilities', emoji: '💡' },
-  { value: 'accommodation', label: 'Accommodation', emoji: '🏠' },
-  { value: 'travel', label: 'Travel', emoji: '✈️' },
-  { value: 'health', label: 'Health', emoji: '💊' },
-  { value: 'other', label: 'Other', emoji: '📦' },
+// Unified category list — used for both groups (type) and expenses (category)
+export const CATEGORIES = [
+  { value: 'friends',       label: 'Friends',        emoji: '👫', color: '#FF6B6B' },
+  { value: 'work',          label: 'Work',            emoji: '💼', color: '#54A0FF' },
+  { value: 'food',          label: 'Food & Dining',   emoji: '🍔', color: '#FF9F43' },
+  { value: 'hostel',        label: 'Hostel',          emoji: '🏫', color: '#FECA57' },
+  { value: 'rent',          label: 'House/Rent',      emoji: '🏠', color: '#1DD1A1' },
+  { value: 'transport',     label: 'Transport',       emoji: '🚗', color: '#48DBFB' },
+  { value: 'entertainment', label: 'Entertainment',   emoji: '🎬', color: '#C44569' },
+  { value: 'travel',        label: 'Travel',          emoji: '✈️', color: '#5F27CD' },
+  { value: 'couple',        label: 'Couple',          emoji: '❤️', color: '#FF6B9D' },
+  { value: 'party',         label: 'Party',           emoji: '🎉', color: '#00D2D3' },
+  { value: 'event',         label: 'Event',           emoji: '📅', color: '#2ECC71' },
+  { value: 'birthday',      label: 'Birthday',        emoji: '🎂', color: '#FF8C42' },
+  { value: 'other',         label: 'Other',           emoji: '📦', color: '#C8D6E5' },
 ];
 
-export const GROUP_TYPES = [
-  { value: 'trip', label: 'Trip', emoji: '✈️' },
-  { value: 'home', label: 'Home', emoji: '🏠' },
-  { value: 'apartment', label: 'Apartment', emoji: '🏢' },
-  { value: 'hostel', label: 'Hostel', emoji: '🏫' },
-  { value: 'work', label: 'Work', emoji: '💼' },
-  { value: 'dining', label: 'Dining', emoji: '🍽️' },
-  { value: 'event', label: 'Event', emoji: '🎉' },
-  { value: 'other', label: 'Other', emoji: '👥' },
-];
+// Backwards-compat aliases
+export const EXPENSE_CATEGORIES = CATEGORIES;
+export const GROUP_TYPES = CATEGORIES;
 
-export const GROUP_COLOURS = [
-  '#FF6B6B', '#FF9F43', '#FECA57', '#48DBFB', '#1DD1A1',
-  '#00D2D3', '#5F27CD', '#C8D6E5', '#54A0FF', '#2ECC71',
-];
+export const GROUP_COLOURS = CATEGORIES.map(c => c.color);
+
+/** Returns the category object for a given value (falls back to 'other') */
+export const getCategoryInfo = (value) =>
+  CATEGORIES.find(c => c.value === value) || CATEGORIES.find(c => c.value === 'other');
+
+/** Auto-derives a consistent avatarColor from a category value */
+export const colorFromCategory = (value) => getCategoryInfo(value).color;

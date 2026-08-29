@@ -3,6 +3,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../services/firebase';
 import { getUserById } from '../services/userService';
+import { logOut as firebaseLogOut } from '../services/authService';
 
 const AuthContext = createContext(null);
 
@@ -31,13 +32,27 @@ export const AuthProvider = ({ children }) => {
 
   const refreshProfile = async () => {
     if (currentUser) {
-      const profile = await getUserById(currentUser.uid);
-      setUserProfile(profile);
+      try {
+        const profile = await getUserById(currentUser.uid);
+        setUserProfile(profile);
+      } catch (e) {
+        // silent
+      }
     }
   };
 
+  const logOut = async () => {
+    await firebaseLogOut();
+    setCurrentUser(null);
+    setUserProfile(null);
+  };
+
+  // signIn / signUp are kept for backward compat — they just refresh the profile
+  const signIn = async () => { await refreshProfile(); };
+  const signUp = async () => { await refreshProfile(); };
+
   return (
-    <AuthContext.Provider value={{ currentUser, userProfile, loading, refreshProfile }}>
+    <AuthContext.Provider value={{ currentUser, userProfile, loading, refreshProfile, logOut, signIn, signUp }}>
       {children}
     </AuthContext.Provider>
   );

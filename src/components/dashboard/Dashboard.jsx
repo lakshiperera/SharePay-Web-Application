@@ -2,22 +2,30 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
+import { collection, getDocs, query, where } from 'firebase/firestore';
+import { db } from '../../services/firebase';
 import { useAuth } from '../../context/AuthContext';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import { getUserBalances } from '../../services/expenseService';
 import { getUserExpenses } from '../../services/expenseService';
-import { recordSettlement } from '../../services/settlementService';
+import { recordSettlement, getPartialPaymentInfo } from '../../services/settlementService';
 import { getRemainingBalanceAmount, createRemainingBalance } from '../../services/remainingBalanceService';
 import { getUserById } from '../../services/userService';
 import { formatCurrency } from '../../utils/balanceCalculator';
-import { Avatar, Card, Badge, Spinner, EmptyState, Button, Modal, Input, Toast } from '../common/UI';
+import { Avatar, Card, Spinner, EmptyState, Button, Modal, Input, Toast } from '../common/UI';
 import { EXPENSE_CATEGORIES } from '../../utils/balanceCalculator';
 import { format } from 'date-fns';
+import { ExpenseLinks } from '../common/ExpenseLinks';
 
 export const Dashboard = () => {
   const { userProfile, currentUser } = useAuth();
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   const [balances, setBalances] = useState({});
+  const [payments, setPayments] = useState([]);
+  const [settlements, setSettlements] = useState([]);
   const [remainingBalances, setRemainingBalances] = useState({});
+  const [partialPayments, setPartialPayments] = useState({}); // { 'uid': { remaining, settlementId } }
   const [expenses, setExpenses] = useState([]);
   const [userMap, setUserMap] = useState({});
   const [loading, setLoading] = useState(true);
@@ -25,7 +33,7 @@ export const Dashboard = () => {
   const [settleUserData, setSettleUserData] = useState(null);
   const [settleAmount, setSettleAmount] = useState('');
   const [settlingUp, setSettlingUp] = useState(false);
-  const [autoSettledFriends, setAutoSettledFriends] = useState({}); // { uid: { type: 'blue'|'green', message } }
+  const [autoSettledFriends, setAutoSettledFriends] = useState({});
   const [autoSettleToast, setAutoSettleToast] = useState({ visible: false, message: '', color: '#2ECC71' });
 
   useEffect(() => {
@@ -45,17 +53,52 @@ export const Dashboard = () => {
         users.filter(Boolean).forEach(u => { map[u.id] = u; });
         setUserMap(map);
         
+        // Separate payments and settlements
+        const paymentsArr = [];
+        const settlementsArr = [];
+        Object.entries(bals).forEach(([uid, balanceData]) => {
+          if (balanceData.amount < 0) {
+            paymentsArr.push({ uid, ...balanceData, type: 'payment' });
+          } else if (balanceData.amount > 0) {
+            settlementsArr.push({ uid, ...balanceData, type: 'settlement' });
+          }
+        });
+        
+        // Fetch group settlements
+        const receiverQuery = query(
+          collection(db, 'settlements'),
+          where('receiverId', '==', currentUser.uid),
+          where('groupId', '!=', null)
+        );
+        
+        const receiverSnap = await getDocs(receiverQuery);
+        
+        const groupSettlements = receiverSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        
+        // Merge group settlements into settlements array
+        settlementsArr.push(...groupSettlements);
+        
+        // Sort by newest first
+        paymentsArr.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        settlementsArr.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        
+        setPayments(paymentsArr);
+        setSettlements(settlementsArr);
+        
         // Fetch remaining balances for each friend
         const rbMap = {};
         const autoSettledMap = {};
-        for (const uid of uids) {
+        const partialPaymentMap = {};
+        const friendUids = Object.keys(bals);
+        for (const uid of friendUids) {
           const rbAmount = await getRemainingBalanceAmount(currentUser.uid, uid);
           if (Math.abs(rbAmount) > 0.01) {
             rbMap[uid] = rbAmount;
           }
           
           // Check for auto-settle conditions
-          const debtAmount = Math.abs(bals[uid] || 0);
+          const balanceData = bals[uid];
+          const debtAmount = Math.abs(balanceData?.amount || 0);
           
           // Case 1: Remaining balance covers the debt
           if (rbAmount >= debtAmount + 0.01 && debtAmount > 0.01) {
@@ -65,9 +108,25 @@ export const Dashboard = () => {
           else if (debtAmount <= 0.01 && rbAmount > 0.01) {
             autoSettledMap[uid] = { type: 'green', message: 'Auto Settled' };
           }
+          
+          // Check for partial payments (this user owes me or I owe them)
+          if (balanceData.amount > 0) {
+            // This user owes me - check if they partially paid
+            const partialInfo = await getPartialPaymentInfo(uid, currentUser.uid);
+            if (partialInfo) {
+              partialPaymentMap[uid] = partialInfo;
+            }
+          } else if (balanceData.amount < 0) {
+            // I owe this user - check if I partially paid
+            const partialInfo = await getPartialPaymentInfo(currentUser.uid, uid);
+            if (partialInfo) {
+              partialPaymentMap[uid] = partialInfo;
+            }
+          }
         }
         setRemainingBalances(rbMap);
         setAutoSettledFriends(autoSettledMap);
+        setPartialPayments(partialPaymentMap);
       } finally {
         setLoading(false);
       }
@@ -75,9 +134,9 @@ export const Dashboard = () => {
     load();
   }, [currentUser]);
 
-  const totalOwed = Object.values(balances).filter(v => v > 0).reduce((a, b) => a + b, 0);
-  const totalOwes = Math.abs(Object.values(balances).filter(v => v < 0).reduce((a, b) => a + b, 0));
-  const netBalance = totalOwed - totalOwes;
+  const totalOwed = Object.values(balances).filter(v => v.amount > 0).reduce((a, b) => a + b.amount, 0);
+  const totalOwes = Math.abs(Object.values(balances).filter(v => v.amount < 0).reduce((a, b) => a + b.amount, 0));
+
 
   const handleTestCreateRemainingBalance = async () => {
     try {
@@ -115,11 +174,29 @@ export const Dashboard = () => {
       const receiverId = settleUserData.owesMe ? currentUser.uid : settleUserData.uid;
       const exactOwed = Math.abs(settleUserData.amount);
 
-      await recordSettlement({ payerId, receiverId, amount: amountPaid, exactOwed });
-      toast.success('Settlement recorded!');
+      const result = await recordSettlement({ payerId, receiverId, amount: amountPaid, exactOwed });
+      
+      // Show different toast based on partial vs full settlement
+      if (result.isPartial) {
+        toast.custom((t) => (
+          <div style={{
+            background: '#FEF3C7',
+            border: '1px solid #F59E0B',
+            borderRadius: '8px',
+            padding: '14px',
+            color: '#92400E',
+            fontSize: '14px',
+            fontWeight: 600,
+          }}>
+            ⚠️ Partial payment recorded. {formatCurrency(result.remaining)} still remaining.
+          </div>
+        ));
+      } else {
+        toast.success('✅ Fully settled!');
+      }
+      
       setShowSettleModal(false);
       setSettleAmount('');
-      setSettleUserData(null);
       
       // Refresh balances and expenses
       const [bals, exps] = await Promise.all([
@@ -129,16 +206,32 @@ export const Dashboard = () => {
       setBalances(bals);
       setExpenses(exps.slice(0, 10));
       
-      // Refresh remaining balances
+      // Refresh remaining balances and partial payment info
       const rbMap = {};
+      const partialPaymentMap = {};
       const uids = Object.keys(bals);
       for (const uid of uids) {
         const rbAmount = await getRemainingBalanceAmount(currentUser.uid, uid);
         if (Math.abs(rbAmount) > 0.01) {
           rbMap[uid] = rbAmount;
         }
+        
+        const balanceData = bals[uid];
+        if (balanceData.amount > 0) {
+          const partialInfo = await getPartialPaymentInfo(uid, currentUser.uid);
+          if (partialInfo) {
+            partialPaymentMap[uid] = partialInfo;
+          }
+        } else if (balanceData.amount < 0) {
+          const partialInfo = await getPartialPaymentInfo(currentUser.uid, uid);
+          if (partialInfo) {
+            partialPaymentMap[uid] = partialInfo;
+          }
+        }
       }
       setRemainingBalances(rbMap);
+      setPartialPayments(partialPaymentMap);
+      setSettleUserData(null);
     } catch (err) {
       console.error('Error settling up:', err);
       toast.error('Failed to settle up');
@@ -154,7 +247,7 @@ export const Dashboard = () => {
   );
 
   return (
-    <div style={{ padding: '16px', paddingBottom: '100px' }}>
+    <div style={{ padding: '16px', paddingBottom: isMobile ? '100px' : '0px' }}>
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '24px' }}>
         <div>
@@ -166,12 +259,7 @@ export const Dashboard = () => {
         </button>
       </div>
 
-      {/* Test Button (REMOVE AFTER TESTING) */}
-      <div style={{ marginBottom: '16px' }}>
-        <Button onClick={handleTestCreateRemainingBalance} size="small" style={{ fontSize: '12px', padding: '8px 12px' }}>
-          🧪 Test RB: Create 150 for first friend
-        </Button>
-      </div>
+      
 
       {/* Balance Summary Card */}
       <Card style={{
@@ -195,17 +283,166 @@ export const Dashboard = () => {
         </div>
       </Card>
 
-      {/* Balances List */}
-      {Object.keys(balances).length > 0 && (
+      {/* Balances List - Split Payments and Settlements */}
+      {(payments.length > 0 || settlements.length > 0) && (
         <div style={{ marginBottom: '24px' }}>
-          <h3 style={{ fontWeight: 700, marginBottom: '12px', fontSize: '15px' }}>Balances</h3>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {Object.entries(balances).map(([uid, amount]) => {
+            {/* Payments Section */}
+            {payments.length > 0 && (
+              <>
+                <h3 style={{ fontWeight: 700, marginBottom: '12px', fontSize: '15px', color: 'var(--danger)' }}>Pay</h3>
+                {payments.map(paymentData => {
+                  const uid = paymentData.uid;
+                  const balanceData = paymentData;
+                  const u = userMap[uid];
+                  if (!u || Math.abs(balanceData.amount) < 0.01) return null;
+                  const owesMe = balanceData.amount > 0;
+                  const isAutoSettled = autoSettledFriends[uid];
+                  // eslint-disable-next-line no-unused-vars
+                  const autoSettleType = isAutoSettled?.type;
+                  const partialPayment = partialPayments[uid];
+                  let daysLate = 0;
+                  if (balanceData.expenseDate) {
+                    const expenseDate = new Date(balanceData.expenseDate);
+                    const today = new Date();
+                    const diffMs = today.getTime() - expenseDate.getTime();
+                    daysLate = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+                  }
+                  return (
+                    <Card key={uid + 'payment'} style={{ padding: '14px', borderLeft: '4px solid var(--danger)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
+                        <Avatar name={u.name} color={u.avatarColor} size={42} />
+                        <div style={{ flex: 1 }}>
+                          <p style={{ fontWeight: 600, fontSize: '15px', cursor: 'pointer' }} onClick={() => navigate(`/friends/${uid}`)}>
+                            {u.name}
+                          </p>
+                          <ExpenseLinks
+                            expenseLinks={balanceData.expenseLinks || []}
+                            totalAmount={balanceData.amount}
+                            color="var(--danger)"
+                            showTotal={true}
+                          />
+                          {partialPayment && (
+                            <p style={{ fontSize: '12px', fontWeight: 600, color: 'var(--danger)', marginTop: '4px' }}>
+                              ⚠️ Partially paid — {formatCurrency(partialPayment.remaining)} remaining
+                            </p>
+                          )}
+                          {daysLate > 0 && !owesMe && (
+                            <p style={{ fontSize: '12px', color: 'var(--danger)', marginTop: '2px' }}>
+                              You are late {daysLate} day{daysLate !== 1 ? 's' : ''}
+                            </p>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '8px' }}>
+                          <div style={{ fontWeight: 800, fontSize: '16px', color: 'var(--danger)' }}>
+                            {formatCurrency(Math.abs(balanceData.amount))}
+                          </div>
+                          {!owesMe && (
+                            <Button
+                              onClick={() => {
+                                setSettleUserData({ uid, name: u.name, amount: balanceData.amount, owesMe });
+                                setSettleAmount(formatCurrency(Math.abs(balanceData.amount)).replace(/[^\d.]/g, ''));
+                                setShowSettleModal(true);
+                              }}
+                              variant="outline"
+                              size="sm"
+                              style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}
+                            >
+                              Settle Up
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </Card>
+                  );
+                })}
+              </>
+            )}
+            
+            {/* Settlements Section */}
+            {settlements.length > 0 && (
+              <>
+                <h3 style={{ fontWeight: 700, marginBottom: '12px', fontSize: '15px', marginTop: payments.length > 0 ? '16px' : '0px', color: '#2ECC71' }}>Settle</h3>
+                {settlements.map((settlementData, idx) => {
+                  const uid = settlementData.uid;
+                  const balanceData = settlementData;
+                  const u = uid ? userMap[uid] : null;
+                  if (uid && (!u || Math.abs(balanceData.amount) < 0.01)) return null;
+                  // eslint-disable-next-line no-unused-vars
+                  const owesMe = balanceData.amount > 0;
+                  const isAutoSettled = uid ? autoSettledFriends[uid] : false;
+                  // eslint-disable-next-line no-unused-vars
+                  const autoSettleType = isAutoSettled?.type;
+                  const partialPayment = uid ? partialPayments[uid] : null;
+                  // eslint-disable-next-line no-unused-vars
+                  let daysLate = 0;
+                  if (balanceData.expenseDate) {
+                    const expenseDate = new Date(balanceData.expenseDate);
+                    const today = new Date();
+                    const diffMs = today.getTime() - expenseDate.getTime();
+                    daysLate = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+                  }
+                  return (
+                    <Card key={uid ? uid + 'settlement' : 'group-' + idx} style={{ padding: '14px', borderLeft: '4px solid #2ECC71' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
+                        {u && <Avatar name={u.name} color={u.avatarColor} size={42} />}
+                        <div style={{ flex: 1 }}>
+                          <p style={{ fontWeight: 600, fontSize: '15px', cursor: 'pointer' }} onClick={() => uid && navigate(`/friends/${uid}`)}>
+                            {u?.name || 'Group Settlement'}
+                          </p>
+                          {isAutoSettled ? (
+                            <p style={{ fontSize: '12px', color: '#2ECC71', fontWeight: 600 }}>
+                              {isAutoSettled.message}
+                            </p>
+                          ) : (
+                            <>
+                              <ExpenseLinks
+                                expenseLinks={balanceData.expenseLinks || []}
+                                totalAmount={balanceData.amount}
+                                color="var(--primary)"
+                                showTotal={true}
+                              />
+                              {partialPayment && (
+                                <p style={{ fontSize: '12px', fontWeight: 600, color: 'var(--danger)', marginTop: '4px' }}>
+                                  ⚠️ Partially paid — pay{formatCurrency(partialPayment.remaining)} to settle
+                                </p>
+                              )}
+                            </>
+                          )}
+                        </div>
+                        <div style={{ fontWeight: 800, fontSize: '16px', color: isAutoSettled ? '#2ECC71' : 'var(--primary)' }}>
+                          {isAutoSettled ? 'SETTLED' : formatCurrency(balanceData.amount)}
+                        </div>
+                      </div>
+                    </Card>
+                  );
+                })}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Old Display - Keep for backward compatibility */}
+      {Object.keys(balances).length > 0 && false && (
+        <div style={{ marginBottom: '24px', display: 'none' }}>
+          <h3 style={{ fontWeight: 700, marginBottom: '12px', fontSize: '15px' }}>Balances (Old)</h3>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {Object.entries(balances).map(([uid, balanceData]) => {
               const u = userMap[uid];
-              if (!u || Math.abs(amount) < 0.01) return null;
-              const owesMe = amount > 0;
+              if (!u || Math.abs(balanceData.amount) < 0.01) return null;
+              const owesMe = balanceData.amount > 0;
               const isAutoSettled = autoSettledFriends[uid];
               const autoSettleType = isAutoSettled?.type; // 'blue' or 'green'
+              const partialPayment = partialPayments[uid];
+              
+              // Calculate days since expense
+              let daysLate = 0;
+              if (balanceData.expenseDate) {
+                const expenseDate = balanceData.expenseDate.toDate ? balanceData.expenseDate.toDate() : new Date(balanceData.expenseDate);
+                const today = new Date();
+                daysLate = Math.floor((today - expenseDate) / (1000 * 60 * 60 * 24));
+              }
               
               return (
                 <Card 
@@ -239,9 +476,19 @@ export const Dashboard = () => {
                         </>
                       ) : (
                         <>
-                          <p style={{ fontSize: '12px', color: owesMe ? 'var(--primary)' : 'var(--danger)' }}>
-                            {owesMe ? 'Settlement' : 'Payment'}
+                          <p style={{ fontSize: '12px', color: partialPayment ? 'var(--danger)' : (owesMe ? 'var(--primary)' : 'var(--danger)') }}>
+                            {balanceData.description || (owesMe ? 'Settlement' : 'Payment')}
                           </p>
+                          {partialPayment && (
+                            <p style={{ fontSize: '12px', fontWeight: 600, color: 'var(--danger)', marginTop: '4px' }}>
+                              ⚠️ Partially paid — {formatCurrency(partialPayment.remaining)} remaining. Pay full amount to settle.
+                            </p>
+                          )}
+                          {daysLate > 0 && !owesMe && (
+                            <p style={{ fontSize: '12px', color: 'var(--danger)', marginTop: '2px' }}>
+                              You are late {daysLate} day{daysLate !== 1 ? 's' : ''}
+                            </p>
+                          )}
                           {remainingBalances[uid] && Math.abs(remainingBalances[uid]) > 0.01 && (
                             <p style={{ fontSize: '12px', color: '#2196F3', marginTop: '4px' }}>
                               Remaining: {formatCurrency(Math.abs(remainingBalances[uid]))}
@@ -252,24 +499,24 @@ export const Dashboard = () => {
                     </div>
                     <div style={{
                       fontWeight: 800, fontSize: '16px',
-                      color: isAutoSettled ? (autoSettleType === 'blue' ? '#2196F3' : '#2ECC71') : (owesMe ? 'var(--primary)' : 'var(--danger)'),
+                      color: isAutoSettled ? (autoSettleType === 'blue' ? '#2196F3' : '#2ECC71') : (partialPayment ? 'var(--danger)' : (owesMe ? 'var(--primary)' : 'var(--danger)')),
                     }}>
-                      {isAutoSettled ? 'SETTLED' : formatCurrency(amount)}
+                      {isAutoSettled ? 'SETTLED' : formatCurrency(balanceData.amount)}
                     </div>
                   </div>
-                  {!isAutoSettled && (
+                  {!isAutoSettled && !owesMe && (
                     <Button
                       onClick={() => {
-                        setSettleUserData({ uid, name: u.name, amount, owesMe });
-                        setSettleAmount(formatCurrency(Math.abs(amount)).replace(/[^\d.]/g, ''));
+                        setSettleUserData({ uid, name: u.name, amount: balanceData.amount, owesMe });
+                        setSettleAmount(formatCurrency(Math.abs(balanceData.amount)).replace(/[^\d.]/g, ''));
                         setShowSettleModal(true);
                       }}
                       variant="outline"
                       size="sm"
                       fullWidth
                       style={{
-                        color: owesMe ? 'var(--primary)' : 'var(--danger)',
-                        borderColor: owesMe ? 'var(--primary)' : 'var(--danger)',
+                        color: 'var(--danger)',
+                        borderColor: 'var(--danger)',
                       }}
                     >
                       Settle Up
@@ -326,10 +573,11 @@ export const Dashboard = () => {
                       <p style={{
                         fontWeight: 700, fontSize: '14px',
                         color: myNet > 0 ? 'var(--primary)' : 'var(--danger)',
+                        ...(exp.isSettled === true ? { textDecoration: 'line-through', color: 'var(--text-muted)' } : {}),
                       }}>
                         {myNet > 0 ? '+' : ''}{formatCurrency(myNet)}
                       </p>
-                      <p style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                      <p style={{ fontSize: '11px', marginTop: '2px', ...(exp.isSettled === true ? { textDecoration: 'line-through', color: 'var(--text-muted)' } : { color: 'var(--text-muted)' }) }}>
                         {iPaid ? 'you paid' : 'you owe'}
                       </p>
                     </div>

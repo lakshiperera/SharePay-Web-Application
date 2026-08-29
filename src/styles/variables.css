@@ -1,0 +1,73 @@
+/* src/styles/variables.css */
+:root {
+  /* ── Brand colours (extracted from SharePay logo) ── */
+  --primary:        #4CAF50;   /* logo green — wallet, "Share" text    */
+  --primary-dark:   #388E3C;   /* darker green for hover states        */
+  --primary-light:  #E8F5E9;   /* pale green for backgrounds/badges    */
+  --primary-glow:   rgba(76, 175, 80, 0.18);
+
+  --accent-blue:    #2196F3;   /* logo blue — person figure left       */
+  --accent-blue-light: #E3F2FD;
+  --accent-blue-glow:  rgba(33, 150, 243, 0.15);
+
+  --accent-orange:  #FF9800;   /* logo orange — person figure right    */
+  --accent-orange-light: #FFF3E0;
+  --accent-orange-glow:  rgba(255, 152, 0, 0.15);
+
+  --danger:         #F44336;   /* red for debt/you owe                 */
+  --danger-light:   #FFEBEE;
+  --danger-glow:    rgba(244, 67, 54, 0.15);
+
+  --info:           #2196F3;   /* same as accent-blue                  */
+  --info-light:     #E3F2FD;
+  --warning:        #FF9800;   /* same as accent-orange                */
+
+  /* ── Backgrounds (WHITE theme) ── */
+  --bg:             #F5F7FA;   /* page background — off-white          */
+  --bg-pure:        #FFFFFF;   /* pure white for cards, sidebar        */
+  --surface:        #FFFFFF;   /* card background                      */
+  --surface2:       #F0F4F8;   /* input background, secondary surface  */
+  --surface-hover:  #E8F5E9;   /* hover state — pale green tint        */
+
+  /* ── Text ── */
+  --text:           #1A1A2E;   /* near-black for main text             */
+  --text-secondary: #424242;   /* secondary text                       */
+  --text-muted:     #757575;   /* muted labels, hints                  */
+  --text-faint:     #BDBDBD;   /* placeholder text                     */
+
+  /* ── Borders ── */
+  --border:         #E0E0E0;   /* standard border                      */
+  --border-light:   #F5F5F5;   /* subtle dividers                      */
+  --border-focus:   #4CAF50;   /* input focus border = primary green   */
+
+  /* ── Shadows (lighter for white theme) ── */
+  --shadow-sm:      0 2px 8px  rgba(0,0,0,0.08);
+  --shadow-md:      0 4px 16px rgba(0,0,0,0.12);
+  --shadow-lg:      0 8px 32px rgba(0,0,0,0.16);
+  --shadow-primary: 0 8px 24px rgba(76,175,80,0.30);
+  --shadow-card:    0 2px 12px rgba(0,0,0,0.06);
+
+  /* ── Spacing ── */
+  --space-xs:  4px;
+  --space-sm:  8px;
+  --space-md:  12px;
+  --space-lg:  16px;
+  --space-xl:  24px;
+  --space-2xl: 32px;
+
+  /* ── Radius ── */
+  --radius-sm:   8px;
+  --radius-md:   12px;
+  --radius-lg:   16px;
+  --radius-xl:   24px;
+  --radius-full: 9999px;
+
+  /* ── Layout ── */
+  --sidebar-width:      240px;
+  --content-max-width:  720px;
+  --header-height:      64px;
+  --bottom-nav-height:  64px;
+
+  /* Fallback for legacy vars */
+  --font: 'Plus Jakarta Sans', sans-serif;
+}

@@ -2,11 +2,12 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
+import { Plus } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { addExpense, SPLIT_TYPES } from '../../services/expenseService';
 import { getUserGroups } from '../../services/groupService';
-import { EXPENSE_CATEGORIES, GROUP_TYPES } from '../../utils/balanceCalculator';
-import { Button, Input, Card, Avatar, Spinner, PageHeader } from '../common/UI';
+import { CATEGORIES } from '../../utils/balanceCalculator';
+import { Input, Card, Avatar, PageHeader } from '../common/UI';
 import { UserSearch } from '../common/UserSearch';
 
 export const AddExpense = () => {
@@ -17,7 +18,6 @@ export const AddExpense = () => {
   const [loading, setLoading] = useState(false);
   const [groups, setGroups] = useState([]);
   const [selectedGroup, setSelectedGroup] = useState(params.get('groupId') || '');
-  const [groupMembers, setGroupMembers] = useState([]);
 
   // Form state
   const [description, setDescription] = useState('');
@@ -40,21 +40,19 @@ export const AddExpense = () => {
     if (selectedGroup) {
       const group = groups.find(g => g.id === selectedGroup);
       if (group) {
-        // Fetch group members
         import('../../services/userService').then(({ getUsersByIds }) => {
           getUsersByIds(group.memberIds).then(members => {
-            setGroupMembers(members);
             setParticipants(members.map(m => ({ uid: m.id, name: m.name, color: m.avatarColor, amount: '', percentage: '' })));
           });
         });
       }
     } else {
-      // Just current user as default
       setParticipants([{
         uid: currentUser.uid, name: userProfile?.name || 'You',
         color: userProfile?.avatarColor, amount: '', percentage: '',
       }]);
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGroup, groups]);
 
   const addParticipant = (user) => {
@@ -116,6 +114,8 @@ export const AddExpense = () => {
         groupId: selectedGroup || null,
         category,
         date: new Date().toISOString(),
+        currentUserUid: currentUser.uid,
+        createdBy: currentUser.uid, 
       });
       toast.success('Expense added!');
       navigate(selectedGroup ? `/groups/${selectedGroup}` : '/dashboard');
@@ -146,19 +146,33 @@ export const AddExpense = () => {
           <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-soft)', display: 'block', marginBottom: '8px' }}>
             Category
           </label>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            {EXPENSE_CATEGORIES.map(c => (
-              <button key={c.value} onClick={() => setCategory(c.value)}
-                style={{
-                  padding: '8px 14px', borderRadius: '10px', fontSize: '13px', fontWeight: 600,
-                  cursor: 'pointer', transition: 'all 0.2s',
-                  background: category === c.value ? 'var(--primary)22' : 'var(--bg-card2)',
-                  color: category === c.value ? 'var(--primary)' : 'var(--text-muted)',
-                  border: `1px solid ${category === c.value ? 'var(--primary)' : 'var(--border)'}`,
-                }}>
-                {c.emoji} {c.label}
-              </button>
-            ))}
+          <div style={{ position: 'relative' }}>
+            <span style={{
+              position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)',
+              fontSize: '20px', pointerEvents: 'none', lineHeight: 1,
+            }}>
+              {CATEGORIES.find(c => c.value === category)?.emoji || '📦'}
+            </span>
+            <select
+              value={category}
+              onChange={e => setCategory(e.target.value)}
+              style={{
+                width: '100%', height: '52px',
+                paddingLeft: '44px', paddingRight: '36px',
+                background: 'var(--bg-card2)', border: '1px solid var(--border)',
+                borderRadius: '12px', color: 'var(--text)',
+                fontSize: '15px', fontFamily: 'inherit', cursor: 'pointer',
+                appearance: 'none', outline: 'none',
+              }}
+            >
+              {CATEGORIES.map(c => (
+                <option key={c.value} value={c.value}>{c.emoji} {c.label}</option>
+              ))}
+            </select>
+            <span style={{
+              position: 'absolute', right: '14px', top: '50%', transform: 'translateY(-50%)',
+              color: 'var(--text-muted)', pointerEvents: 'none', fontSize: '12px',
+            }}>▼</span>
           </div>
         </div>
 
@@ -291,9 +305,47 @@ export const AddExpense = () => {
         </div>
 
         <div style={{ position: 'sticky', bottom: 0, left: 0, right: 0, padding: '16px 0 24px', background: 'linear-gradient(180deg, rgba(247,249,252,0.0), var(--bg))', marginTop: '16px' }}>
-          <Button fullWidth size="lg" loading={loading} onClick={handleSubmit} style={{ padding: '16px 0' }}>
-            ＋ Add Expense
-          </Button>
+          <button
+            onClick={handleSubmit}
+            disabled={loading}
+            style={{
+              width: '100%',
+              height: '54px',
+              background: loading ? 'var(--text-muted)' : 'linear-gradient(135deg, #4CAF50, #43A047)',
+              color: '#FFFFFF',
+              borderRadius: 'var(--radius-md)',
+              fontSize: '16px',
+              fontWeight: 700,
+              border: 'none',
+              boxShadow: '0 4px 16px rgba(76,175,80,0.35)',
+              cursor: loading ? 'not-allowed' : 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '8px',
+              transition: 'all 0.2s ease',
+              opacity: loading ? 0.7 : 1,
+            }}
+            onMouseEnter={(e) => {
+              if (!loading) {
+                e.target.style.transform = 'translateY(-1px)';
+                e.target.style.boxShadow = '0 6px 20px rgba(76,175,80,0.4)';
+              }
+            }}
+            onMouseLeave={(e) => {
+              if (!loading) {
+                e.target.style.transform = 'translateY(0)';
+                e.target.style.boxShadow = '0 4px 16px rgba(76,175,80,0.35)';
+              }
+            }}
+          >
+            {loading ? (
+              <span style={{ fontSize: '18px' }}>⟳</span>
+            ) : (
+              <Plus size={18} />
+            )}
+            <span>{loading ? 'Adding...' : 'Add Expense'}</span>
+          </button>
         </div>
       </div>
     </div>

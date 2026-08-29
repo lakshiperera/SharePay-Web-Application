@@ -1,23 +1,8 @@
 /* src/styles/globals.css */
+@import './variables.css';
 @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600&display=swap');
 
 :root {
-  --primary: #1DB954;
-  --primary-dark: #17a349;
-  --primary-light: #d4f7e0;
-  --danger: #FF4757;
-  --warning: #FFA502;
-  --info: #3742FA;
-  --bg: #F7F9FC;
-  --bg-card: #FFFFFF;
-  --bg-card2: #F0F3F8;
-  --border: #D3D9E6;
-  --text: #0F172A;
-  --text-muted: #64748B;
-  --text-soft: #475569;
-  --radius: 16px;
-  --radius-sm: 10px;
-  --shadow: 0 4px 24px rgba(15, 23, 42, 0.08);
   --font: 'Plus Jakarta Sans', sans-serif;
 }
 
@@ -57,7 +42,7 @@ input, textarea, select { font-family: var(--font); }
 .text-primary { color: var(--primary); }
 .text-danger { color: var(--danger); }
 .text-muted { color: var(--text-muted); }
-.text-soft { color: var(--text-soft); }
+.text-secondary { color: var(--text-secondary); }
 
 /* Animations */
 @keyframes fadeUp {
@@ -76,22 +61,11 @@ input, textarea, select { font-family: var(--font); }
 button.btn {
   transition: transform 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
 }
-button.btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-}
-button.btn-primary:hover {
-  box-shadow: 0 14px 36px rgba(29, 185, 84, 0.18);
-}
-button.btn-outline:hover {
-  background: rgba(29, 185, 84, 0.08);
-}
-button.btn-ghost:hover {
-  background: rgba(71, 85, 105, 0.08);
-}
 
-@media (max-width: 520px) {
+@media (max-width: 768px) {
   html { font-size: 15px; }
   body { padding-bottom: env(safe-area-inset-bottom); }
   #root { min-height: 100vh; }
   .btn { min-height: 48px; }
 }
+
