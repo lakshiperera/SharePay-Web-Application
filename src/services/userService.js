@@ -111,6 +111,19 @@ export const updateUserProfile = async (uid, data) => {
   await updateDoc(doc(db, 'users', uid), updateData);
 };
 
+/**
+ * Update a specific user settings preference field.
+ * Uses dot-notation so existing sibling fields are preserved.
+ * e.g. updateUserSettings(uid, 'theme', 'dark')
+ */
+export const updateUserSettings = async (uid, key, value) => {
+  await updateDoc(doc(db, 'users', uid), {
+    [`settings.preferences.${key}`]: value,
+    updatedAt: serverTimestamp(),
+  });
+};
+
+
 export const linkGhostAccount = async (ghostId, newUid) => {
   try {
     const batch = writeBatch(db);

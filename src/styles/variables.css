@@ -68,6 +68,57 @@
   --header-height:      64px;
   --bottom-nav-height:  64px;
 
+
   /* Fallback for legacy vars */
   --font: 'Plus Jakarta Sans', sans-serif;
+}
+
+/* ── Dark Mode Overrides ─────────────────────────────────────────────────── */
+[data-theme="dark"] {
+  /* Brand colours — keep green/blue/orange consistent */
+  --primary:        #4CAF50;
+  --primary-dark:   #388E3C;
+  --primary-light:  rgba(76, 175, 80, 0.15);
+  --primary-glow:   rgba(76, 175, 80, 0.25);
+
+  --accent-blue:    #42A5F5;
+  --accent-blue-light: rgba(66, 165, 245, 0.15);
+  --accent-blue-glow:  rgba(66, 165, 245, 0.20);
+
+  --accent-orange:  #FFA726;
+  --accent-orange-light: rgba(255, 167, 38, 0.15);
+  --accent-orange-glow:  rgba(255, 167, 38, 0.20);
+
+  --danger:         #EF5350;
+  --danger-light:   rgba(239, 83, 80, 0.15);
+  --danger-glow:    rgba(239, 83, 80, 0.20);
+
+  --info:           #42A5F5;
+  --info-light:     rgba(66, 165, 245, 0.15);
+  --warning:        #FFA726;
+
+  /* Backgrounds */
+  --bg:             #0F1117;
+  --bg-pure:        #1A1D27;
+  --surface:        #1A1D27;
+  --surface2:       #252836;
+  --surface-hover:  rgba(76, 175, 80, 0.10);
+
+  /* Text */
+  --text:           #F0F2F5;
+  --text-secondary: #C9CDD6;
+  --text-muted:     #8B909A;
+  --text-faint:     #4A4F5A;
+
+  /* Borders */
+  --border:         #2E3140;
+  --border-light:   #252836;
+  --border-focus:   #4CAF50;
+
+  /* Shadows */
+  --shadow-sm:      0 2px 8px  rgba(0,0,0,0.40);
+  --shadow-md:      0 4px 16px rgba(0,0,0,0.50);
+  --shadow-lg:      0 8px 32px rgba(0,0,0,0.60);
+  --shadow-primary: 0 8px 24px rgba(76,175,80,0.35);
+  --shadow-card:    0 2px 12px rgba(0,0,0,0.30);
 }

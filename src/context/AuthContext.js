@@ -7,6 +7,18 @@ import { logOut as firebaseLogOut } from '../services/authService';
 
 const AuthContext = createContext(null);
 
+/** Apply theme attribute + persist to localStorage. Called on load and on change. */
+export const applyTheme = (theme) => {
+  document.documentElement.setAttribute('data-theme', theme || 'light');
+  localStorage.setItem('sharepay_theme', theme || 'light');
+};
+
+// ── Instant theme boot: read localStorage before any React renders ──────────
+(function bootTheme() {
+  const saved = localStorage.getItem('sharepay_theme');
+  if (saved) document.documentElement.setAttribute('data-theme', saved);
+})();
+
 export const AuthProvider = ({ children }) => {
   const [currentUser, setCurrentUser] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
@@ -19,6 +31,14 @@ export const AuthProvider = ({ children }) => {
         try {
           const profile = await getUserById(user.uid);
           setUserProfile(profile);
+          // Sync theme from Firestore; update localStorage if they differ
+          const firestoreTheme = profile?.settings?.preferences?.theme;
+          if (firestoreTheme) {
+            const localTheme = localStorage.getItem('sharepay_theme');
+            if (localTheme !== firestoreTheme) {
+              applyTheme(firestoreTheme);
+            }
+          }
         } catch (e) {
           setUserProfile(null);
         }

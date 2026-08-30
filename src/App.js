@@ -9,6 +9,7 @@ import { MobileLayout } from './components/layout/MobileLayout';
 import { OnboardingPage } from './components/auth/OnboardingPage';
 import { ResetPasswordPage } from './components/auth/ResetPasswordPage';
 import { ProfilePage } from './components/auth/ProfilePage';
+import { SettingsPage } from './components/settings/SettingsPage';
 import { Login } from './components/auth/Login';
 import { Register } from './components/auth/Register';
 import { Dashboard } from './components/dashboard/Dashboard';
@@ -73,6 +74,7 @@ function AppRoutes() {
               <Route path="/friends/:id" element={<FriendDetailPage />} />
               <Route path="/activity" element={<ActivityPage />} />
               <Route path="/profile" element={<ProfilePage />} />
+              <Route path="/settings" element={<SettingsPage />} />
               <Route path="/" element={<Navigate to="/dashboard" replace />} />
             </Routes>
           </AppContent>

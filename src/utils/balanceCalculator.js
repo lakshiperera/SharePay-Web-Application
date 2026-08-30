@@ -54,13 +54,38 @@ export const simplifyDebts = (balances) => {
   return transactions;
 };
 
+/**
+ * Registry of supported currencies for the currency picker.
+ * Easily extensible — add new entries here to support more currencies.
+ */
+export const SUPPORTED_CURRENCIES = [
+  { code: 'LKR', label: 'Sri Lankan Rupee',    symbol: 'Rs',  locale: 'en-LK' },
+  { code: 'USD', label: 'US Dollar',            symbol: '$',   locale: 'en-US' },
+  { code: 'EUR', label: 'Euro',                 symbol: '€',   locale: 'de-DE' },
+  { code: 'GBP', label: 'British Pound',        symbol: '£',   locale: 'en-GB' },
+  { code: 'INR', label: 'Indian Rupee',         symbol: '₹',   locale: 'en-IN' },
+  { code: 'JPY', label: 'Japanese Yen',         symbol: '¥',   locale: 'ja-JP' },
+  { code: 'CNY', label: 'Chinese Yuan',         symbol: '¥',   locale: 'zh-CN' },
+  { code: 'SGD', label: 'Singapore Dollar',     symbol: 'S$',  locale: 'en-SG' },
+  { code: 'MYR', label: 'Malaysian Ringgit',    symbol: 'RM',  locale: 'ms-MY' },
+  { code: 'THB', label: 'Thai Baht',            symbol: '฿',   locale: 'th-TH' },
+  { code: 'AUD', label: 'Australian Dollar',    symbol: 'A$',  locale: 'en-AU' },
+  { code: 'CAD', label: 'Canadian Dollar',      symbol: 'C$',  locale: 'en-CA' },
+  { code: 'AED', label: 'UAE Dirham',           symbol: 'د.إ', locale: 'ar-AE' },
+];
+
+/** Returns locale string for a given currency code, falls back to 'en-US' */
+const localeForCurrency = (code) =>
+  SUPPORTED_CURRENCIES.find(c => c.code === code)?.locale ?? 'en-US';
+
 export const formatCurrency = (amount, currency = 'LKR') => {
-  return new Intl.NumberFormat('en-LK', {
+  return new Intl.NumberFormat(localeForCurrency(currency), {
     style: 'currency',
     currency,
     minimumFractionDigits: 2,
   }).format(Math.abs(amount));
 };
+
 
 export const getInitials = (name = '') => {
   return name

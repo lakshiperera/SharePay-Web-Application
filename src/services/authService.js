@@ -153,6 +153,12 @@ export const createUserDocument = async (user, extra = {}) => {
       profileComplete: extra.profileComplete !== undefined ? extra.profileComplete : false,
       totalOwed: 0,
       totalOwes: 0,
+      settings: {
+        preferences: {
+          theme: 'light',
+          currency: 'LKR',
+        },
+      },
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });

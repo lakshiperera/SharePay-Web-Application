@@ -3,7 +3,7 @@ import React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { logOut } from '../../services/authService';
 import {
-  Home, Users, UserCheck, Activity, User, LogOut,
+  Home, Users, UserCheck, Activity, User, Settings, LogOut,
 } from 'lucide-react';
 
 export const DesktopLayout = ({ children }) => {
@@ -28,6 +28,8 @@ export const DesktopLayout = ({ children }) => {
       console.error('Logout error:', err);
     }
   };
+
+  const isSettingsActive = isActive('/settings');
 
   return (
     <div style={{ display: 'flex', minHeight: '100vh', background: 'var(--bg)' }}>
@@ -105,35 +107,70 @@ export const DesktopLayout = ({ children }) => {
           })}
         </nav>
 
-        {/* SIGN OUT BUTTON */}
-        <button
-          onClick={handleLogout}
-          style={{
-            marginTop: 'auto',
-            padding: '12px 20px',
-            margin: '0 12px',
-            borderRadius: 'var(--radius-md)',
-            color: 'var(--danger)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '12px',
-            fontSize: '15px',
-            fontWeight: 500,
-            cursor: 'pointer',
-            background: 'transparent',
-            border: 'none',
-            transition: 'all 0.2s ease',
-          }}
-          onMouseEnter={(e) => {
-            e.target.style.background = 'var(--danger-light)';
-          }}
-          onMouseLeave={(e) => {
-            e.target.style.background = 'transparent';
-          }}
-        >
-          <LogOut size={20} />
-          <span>Sign Out</span>
-        </button>
+        {/* BOTTOM SECTION: SETTINGS & SIGN OUT */}
+        <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '4px', borderTop: '1px solid var(--border)', paddingTop: '12px' }}>
+          <button
+            onClick={() => navigate('/settings')}
+            style={{
+              padding: '12px 20px',
+              margin: '0 12px',
+              borderRadius: 'var(--radius-md)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '12px',
+              fontSize: '15px',
+              fontWeight: isSettingsActive ? 600 : 500,
+              color: isSettingsActive ? 'var(--primary)' : 'var(--text-muted)',
+              background: isSettingsActive ? 'var(--primary-light)' : 'transparent',
+              border: 'none',
+              cursor: 'pointer',
+              transition: 'all 0.2s ease',
+            }}
+            onMouseEnter={(e) => {
+              if (!isSettingsActive) {
+                e.target.style.background = 'var(--surface-hover)';
+                e.target.style.color = 'var(--text)';
+              }
+            }}
+            onMouseLeave={(e) => {
+              if (!isSettingsActive) {
+                e.target.style.background = 'transparent';
+                e.target.style.color = 'var(--text-muted)';
+              }
+            }}
+          >
+            <Settings size={20} />
+            <span>Settings</span>
+          </button>
+
+          <button
+            onClick={handleLogout}
+            style={{
+              padding: '12px 20px',
+              margin: '0 12px',
+              borderRadius: 'var(--radius-md)',
+              color: 'var(--danger)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '12px',
+              fontSize: '15px',
+              fontWeight: 500,
+              cursor: 'pointer',
+              background: 'transparent',
+              border: 'none',
+              transition: 'all 0.2s ease',
+            }}
+            onMouseEnter={(e) => {
+              e.target.style.background = 'var(--danger-light)';
+            }}
+            onMouseLeave={(e) => {
+              e.target.style.background = 'transparent';
+            }}
+          >
+            <LogOut size={20} />
+            <span>Sign Out</span>
+          </button>
+        </div>
       </div>
 
       {/* MAIN CONTENT */}

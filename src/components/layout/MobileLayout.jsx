@@ -2,7 +2,7 @@
 import React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  Home, Users, UserCheck, Activity, Plus,
+  Home, Users, UserCheck, Activity, Plus, Settings,
 } from 'lucide-react';
 
 export const MobileLayout = ({ children }) => {
@@ -37,7 +37,9 @@ export const MobileLayout = ({ children }) => {
           borderBottom: '1px solid var(--border)',
           display: 'flex',
           alignItems: 'center',
+          justifyContent: 'space-between',
           paddingLeft: '16px',
+          paddingRight: '16px',
           position: 'sticky',
           top: 0,
           zIndex: 50,
@@ -47,8 +49,26 @@ export const MobileLayout = ({ children }) => {
         <img
           src="/img/logo.png"
           alt="SharePay"
-          style={{ height: '28px', width: 'auto', objectFit: 'contain' }}
+          style={{ height: '28px', width: 'auto', objectFit: 'contain', cursor: 'pointer' }}
+          onClick={() => navigate('/dashboard')}
         />
+        <button
+          onClick={() => navigate('/settings')}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '8px',
+            borderRadius: '50%',
+            color: isActive('/settings') ? 'var(--primary)' : 'var(--text-muted)',
+            background: isActive('/settings') ? 'var(--primary-light)' : 'transparent',
+            border: 'none',
+            cursor: 'pointer',
+          }}
+          title="Settings"
+        >
+          <Settings size={20} />
+        </button>
       </div>
 
       {/* PAGE CONTENT */}
