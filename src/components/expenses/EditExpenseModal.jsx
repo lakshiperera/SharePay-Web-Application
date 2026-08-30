@@ -7,7 +7,7 @@ import { EXPENSE_CATEGORIES } from '../../utils/balanceCalculator';
 import { Button, Input, Card, Avatar } from '../common/UI';
 
 export const EditExpenseModal = ({ expense, isOpen, onClose, onSaved }) => {
-  const { currentUser, userProfile } = useAuth();
+  const { currentUser, userProfile, currencySymbol, formatCurrency } = useAuth();
   const [loading, setLoading] = useState(false);
 
   // Form state
@@ -38,20 +38,19 @@ export const EditExpenseModal = ({ expense, isOpen, onClose, onSaved }) => {
 
       try {
         const users = await getUsersByIds(uids);
-        const mapped = uids.map(uid => {
-          const user = users.find(u => u.id === uid);
+        const mapped = users.map(u => {
+          const splitAmt = expense.splits[u.id] || 0;
           return {
-            uid,
-            name: user?.name || 'Unknown User',
-            color: user?.avatarColor || '#6366f1',
-            amount: expense.splitType === SPLIT_TYPES.EXACT ? (expense.splits[uid] || 0).toString() : '',
-            percentage: expense.splitType === SPLIT_TYPES.PERCENTAGE ? ((expense.splits[uid] / expense.amount * 100) || 0).toString() : '',
+            uid: u.id,
+            name: u.name || 'Unknown',
+            color: u.avatarColor,
+            amount: splitAmt.toString(),
+            percentage: ((splitAmt / (expense.amount || 1)) * 100).toFixed(0),
           };
         });
         setParticipants(mapped);
       } catch (err) {
-        console.error('Failed to fetch participant names:', err);
-        toast.error('Failed to load participant names');
+        console.error('Error mapping participants:', err);
       }
     };
 
@@ -105,16 +104,20 @@ export const EditExpenseModal = ({ expense, isOpen, onClose, onSaved }) => {
 
     setLoading(true);
     try {
-      await editExpense(expense.id, {
+      await editExpense({
+        expenseId: expense.id,
         description: description.trim(),
         amount: parseFloat(amount),
+        paidBy,
         splitType,
         participants,
         category,
-      }, currentUser.uid, userProfile?.name || 'Unknown');
-
+        date: expense.date || new Date().toISOString(),
+        currentUserUid: currentUser.uid,
+        editorName: userProfile?.name || 'User',
+      });
       toast.success('Expense updated!');
-      onSaved?.();
+      if (onSaved) onSaved();
       onClose();
     } catch (err) {
       toast.error('Failed to update expense');
@@ -127,71 +130,52 @@ export const EditExpenseModal = ({ expense, isOpen, onClose, onSaved }) => {
   if (!isOpen) return null;
 
   return (
-    <>
-      {/* Backdrop */}
-      <div
-        onClick={onClose}
+    <div
+      style={{
+        position: 'fixed',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        background: 'rgba(0, 0, 0, 0.5)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 1000,
+        padding: '16px',
+      }}
+      onClick={onClose}
+    >
+      <Card
         style={{
-          position: 'fixed',
-          inset: 0,
-          backgroundColor: 'rgb(244, 247, 251)',
-          zIndex: 999,
-          animation: 'fadeIn 0.3s ease-out',
-        }}
-      />
-
-      {/* Modal Card */}
-      <div
-        style={{
-          position: 'fixed',
-          bottom: 0,
-          left: 0,
-          right: 0,
+          width: '100%',
+          maxWidth: '500px',
           maxHeight: '90vh',
-          backgroundColor: 'var(--bg-card)',
-          borderRadius: '20px 20px 0 0',
-          zIndex: 1000,
-          display: 'flex',
-          flexDirection: 'column',
-          animation: 'slideUp 0.3s ease-out',
+          overflowY: 'auto',
+          padding: '24px',
         }}
+        onClick={e => e.stopPropagation()}
       >
-        {/* Header */}
-        <div style={{
-          padding: '20px 16px',
-          borderBottom: '1px solid var(--border)',
-        }}>
-          <h2 style={{ fontSize: '18px', fontWeight: 700, margin: 0,display: 'flex',
-          justifyContent: 'center',}}>Edit Expense</h2>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+          <h2 style={{ fontSize: '18px', fontWeight: 800 }}>Edit Expense</h2>
           <button
             onClick={onClose}
             style={{
-              fontSize: '24px',
-              justifyContent : 'horizontal',
-              background: '#eb1717', // 👈 Changes color on hover!
+              background: 'none',
               border: 'none',
+              fontSize: '20px',
               cursor: 'pointer',
-              color: 'black',
-              padding: '4px 8px'
-              ,
+              color: 'var(--text-muted)',
             }}
           >
             ×
           </button>
         </div>
 
-        {/* Scrollable Content */}
-        <div style={{
-          flex: 1,
-          overflowY: 'auto',
-          padding: '16px',
-          display: 'grid',
-          flexDirection: 'column',
-          gap: '20px',
-        }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           {/* Description */}
           <Input
-            label="Reason for expense"
+            label="What was it for?"
             placeholder="e.g. Dinner at KFC"
             value={description}
             onChange={e => setDescription(e.target.value)}
@@ -202,7 +186,7 @@ export const EditExpenseModal = ({ expense, isOpen, onClose, onSaved }) => {
             label="Total Amount"
             type="number"
             placeholder="0.00"
-            prefix="Rs."
+            prefix={currencySymbol}
             value={amount}
             onChange={e => setAmount(e.target.value)}
           />
@@ -252,7 +236,7 @@ export const EditExpenseModal = ({ expense, isOpen, onClose, onSaved }) => {
                       </p>
                       {splitType === SPLIT_TYPES.EQUAL && (
                         <p style={{ fontSize: '12px', color: 'var(--primary)' }}>
-                          Rs. {getEqualShare()}
+                          {formatCurrency(parseFloat(getEqualShare()) || 0)}
                         </p>
                       )}
                     </div>
@@ -369,54 +353,30 @@ export const EditExpenseModal = ({ expense, isOpen, onClose, onSaved }) => {
         <div
           style={{
             display: 'flex',
-            padding: '16px',
-            justifyContent: 'center',
+            padding: '16px 0 0',
+            justifyContent: 'flex-end',
             borderTop: '1px solid var(--border)',
             width: '100%',
             gap: '12px',
-            background: 'var(--bg-card)',
           }}
         >
-          
-          <Button
-          
-            size="lg"
-            loading={loading}
-            onClick={handleSave}
-          style={{ padding: '10px 0', maxWidth: '150px', width: '100%' }}
-  
-          >
-            Save Changes
-          </Button>
           <Button
             variant="outline"
             onClick={onClose}
-            style={{ padding: '10px 0', maxWidth: '150px', width: '100%' }}
+            style={{ minWidth: '110px' }}
           >
             Cancel
           </Button>
+          <Button
+            loading={loading}
+            onClick={handleSave}
+            style={{ minWidth: '130px' }}
+          >
+            Save Changes
+          </Button>
         </div>
-      </div>
-
-      <style>{`
-        @keyframes fadeIn {
-          from {
-            opacity: 0;
-          }
-          to {
-            opacity: 1;
-          }
-        }
-
-        @keyframes slideUp {
-          from {
-            transform: translateY(100%);
-          }
-          to {
-            transform: translateY(0);
-          }
-        }
-      `}</style>
-    </>
+      </Card>
+    </div>
   );
 };
+

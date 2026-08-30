@@ -1,11 +1,12 @@
 // src/components/auth/Login.jsx
 import React, { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import { useAuth } from '../../context/AuthContext';
 import { useIsMobile } from '../../hooks/useIsMobile';
-import { signInWithEmail, signInWithGoogle } from '../../services/authService';
-import { Spinner } from '../common/UI';
-import { Mail, Lock, Eye, EyeOff, AlertCircle } from 'lucide-react';
+import { signInWithEmail, signInWithGoogle, resetPassword } from '../../services/authService';
+import { Spinner, Modal, Button, Input } from '../common/UI';
+import { Mail, Lock, Eye, EyeOff, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 const InputWithIcon = ({ icon: Icon, ...props }) => (
   <div style={{ position: 'relative' }}>
@@ -62,6 +63,26 @@ export const Login = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  // Forgot Password Modal State
+  const [showForgotModal, setShowForgotModal] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [forgotSubmitted, setForgotSubmitted] = useState(false);
+  const [forgotCooldown, setForgotCooldown] = useState(0);
+
+  const startForgotCooldown = () => {
+    setForgotCooldown(45);
+    const interval = setInterval(() => {
+      setForgotCooldown((prev) => {
+        if (prev <= 1) {
+          clearInterval(interval);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+  };
+
   const handleGoogleLogin = async () => {
     setError('');
     setLoading(true);
@@ -117,6 +138,28 @@ export const Login = () => {
       setError(errorMessages[errorCode] || err.message || 'Login failed');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleForgotPasswordSubmit = async (e) => {
+    e.preventDefault();
+    const trimmedEmail = forgotEmail.trim();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      toast.error('Please enter a valid email address');
+      return;
+    }
+
+    setForgotLoading(true);
+    try {
+      await resetPassword(trimmedEmail);
+    } catch (err) {
+      // Don't leak registered emails; log internally only if not user-not-found
+      console.warn('Password reset request error:', err);
+    } finally {
+      setForgotLoading(false);
+      setForgotSubmitted(true);
+      startForgotCooldown();
+      toast.success('If an account exists for this email, a reset link has been sent');
     }
   };
 
@@ -232,7 +275,12 @@ export const Login = () => {
 
       {/* Forgot Password */}
       <button
-        onClick={() => navigate('/reset')}
+        type="button"
+        onClick={() => {
+          setForgotEmail(email || '');
+          setForgotSubmitted(false);
+          setShowForgotModal(true);
+        }}
         style={{
           fontSize: '13px',
           color: 'var(--primary)',
@@ -335,6 +383,77 @@ export const Login = () => {
     </>
   );
 
+  const forgotModal = (
+    <Modal open={showForgotModal} onClose={() => setShowForgotModal(false)} title="Reset Password">
+      {forgotSubmitted ? (
+        <div style={{ textAlign: 'center', padding: '12px 0' }}>
+          <div
+            style={{
+              width: '52px',
+              height: '52px',
+              borderRadius: '50%',
+              background: 'rgba(76, 175, 80, 0.12)',
+              color: '#4CAF50',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: '0 auto 16px',
+            }}
+          >
+            <CheckCircle2 size={30} />
+          </div>
+          <h3 style={{ fontSize: '18px', fontWeight: 700, color: 'var(--text)', marginBottom: '8px' }}>
+            Check Your Email
+          </h3>
+          <p style={{ fontSize: '14px', color: 'var(--text-muted)', lineHeight: '1.5', marginBottom: '20px' }}>
+            If an account exists for <strong>{forgotEmail}</strong>, a reset link has been sent. Please check your inbox and follow the instructions.
+          </p>
+          <div style={{ display: 'flex', gap: '10px' }}>
+            <Button
+              fullWidth
+              variant="outline"
+              type="button"
+              disabled={forgotCooldown > 0 || forgotLoading}
+              onClick={handleForgotPasswordSubmit}
+            >
+              {forgotCooldown > 0 ? `Resend (${forgotCooldown}s)` : 'Resend Link'}
+            </Button>
+            <Button
+              fullWidth
+              type="button"
+              onClick={() => setShowForgotModal(false)}
+            >
+              Done
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <form onSubmit={handleForgotPasswordSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <p style={{ fontSize: '14px', color: 'var(--text-muted)', lineHeight: '1.4' }}>
+            Enter your email address and we'll send you a link to reset your account password.
+          </p>
+          <Input
+            type="email"
+            label="Email Address"
+            placeholder="Enter your registered email"
+            value={forgotEmail}
+            onChange={(e) => setForgotEmail(e.target.value)}
+            required
+            autoFocus
+          />
+          <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
+            <Button fullWidth variant="ghost" type="button" onClick={() => setShowForgotModal(false)}>
+              Cancel
+            </Button>
+            <Button fullWidth loading={forgotLoading} type="submit">
+              Send Reset Link
+            </Button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  );
+
   if (isMobile) {
     return (
       <div style={{
@@ -365,6 +484,7 @@ export const Login = () => {
           />
           {formContent}
         </div>
+        {forgotModal}
       </div>
     );
   }
@@ -413,6 +533,7 @@ export const Login = () => {
           {formContent}
         </div>
       </div>
+      {forgotModal}
     </div>
   );
 };

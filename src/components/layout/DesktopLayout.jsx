@@ -2,6 +2,7 @@
 import React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { logOut } from '../../services/authService';
+import { EmailVerificationBanner } from '../common/EmailVerificationBanner';
 import {
   Home, Users, UserCheck, Activity, User, Settings, LogOut,
 } from 'lucide-react';
@@ -186,6 +187,7 @@ export const DesktopLayout = ({ children }) => {
         }}
       >
         <div style={{ width: '100%', maxWidth: 'var(--content-max-width)' }}>
+          <EmailVerificationBanner />
           {children}
         </div>
       </div>

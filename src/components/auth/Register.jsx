@@ -1,11 +1,12 @@
 // src/components/auth/Register.jsx
 import React, { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import { useAuth } from '../../context/AuthContext';
 import { useIsMobile } from '../../hooks/useIsMobile';
-import { signUpWithEmail, signInWithGoogle } from '../../services/authService';
+import { signUpWithEmail, signInWithGoogle, sendVerificationEmail } from '../../services/authService';
 import { Spinner } from '../common/UI';
-import { Mail, Lock, Eye, EyeOff, AlertCircle } from 'lucide-react';
+import { Mail, Lock, Eye, EyeOff, AlertCircle, Send, ArrowLeft } from 'lucide-react';
 
 const InputWithIcon = ({ icon: Icon, ...props }) => (
   <div style={{ position: 'relative' }}>
@@ -53,7 +54,7 @@ const InputWithIcon = ({ icon: Icon, ...props }) => (
 export const Register = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { signUp, signIn } = useAuth();
+  const { signIn } = useAuth();
   const isMobile = useIsMobile();
   const inviteToken = searchParams.get('invite');
   const ghostIdParam = searchParams.get('ghostId');
@@ -62,11 +63,27 @@ export const Register = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [registeredSuccess, setRegisteredSuccess] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
 
   const storeGhostIdIfNeeded = () => {
     if (ghostIdParam) {
       sessionStorage.setItem('ghostId', ghostIdParam);
     }
+  };
+
+  const startCooldown = () => {
+    setCooldown(45);
+    const interval = setInterval(() => {
+      setCooldown((prev) => {
+        if (prev <= 1) {
+          clearInterval(interval);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
   };
 
   const handleGoogleSignup = async () => {
@@ -111,14 +128,10 @@ export const Register = () => {
       const tempName = email.split('@')[0];
       const user = await signUpWithEmail(email, password, tempName);
       if (user) {
-        await signUp(user);
         storeGhostIdIfNeeded();
-        
-        if (inviteToken) {
-           navigate(`/onboarding?invite=${inviteToken}`);
-        } else {
-           navigate('/onboarding');
-        }
+        setRegisteredSuccess(true);
+        startCooldown();
+        toast.success('Account created! Verification link sent to your email.');
       }
     } catch (err) {
       const errorCode = err.code || err.message;
@@ -134,7 +147,165 @@ export const Register = () => {
     }
   };
 
-  const formContent = (
+  const handleResendVerification = async () => {
+    if (resending || cooldown > 0) return;
+    setResending(true);
+    try {
+      await sendVerificationEmail();
+      startCooldown();
+      toast.success(`Verification link resent to ${email}!`);
+    } catch (err) {
+      console.error('Error resending verification email:', err);
+      if (err.code === 'auth/too-many-requests') {
+        toast.error('Too many requests. Please wait a moment before trying again.');
+      } else {
+        toast.error(err.message || 'Failed to resend verification email');
+      }
+    } finally {
+      setResending(false);
+    }
+  };
+
+  const handleContinue = () => {
+    if (inviteToken) {
+      navigate(`/onboarding?invite=${inviteToken}`);
+    } else {
+      navigate('/onboarding');
+    }
+  };
+
+  const formContent = registeredSuccess ? (
+    <div style={{ textAlign: 'center' }}>
+      <div
+        style={{
+          width: '64px',
+          height: '64px',
+          borderRadius: '50%',
+          background: 'rgba(76, 175, 80, 0.12)',
+          color: '#4CAF50',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          margin: '0 auto 20px',
+        }}
+      >
+        <Mail size={36} />
+      </div>
+
+      <h1
+        style={{
+          fontSize: '24px',
+          fontWeight: 800,
+          color: 'var(--text)',
+          marginBottom: '8px',
+        }}
+      >
+        Check your email to verify your account
+      </h1>
+
+      <p
+        style={{
+          fontSize: '14px',
+          color: 'var(--text-muted)',
+          lineHeight: '1.6',
+          marginBottom: '20px',
+        }}
+      >
+        We've sent a verification link to <strong style={{ color: 'var(--text)' }}>{email}</strong>. Please check your inbox and click the link to verify your email.
+      </p>
+
+      <div
+        style={{
+          background: 'var(--surface2)',
+          borderRadius: 'var(--radius-md)',
+          padding: '14px 16px',
+          fontSize: '13px',
+          color: 'var(--text-muted)',
+          lineHeight: '1.5',
+          textAlign: 'left',
+          marginBottom: '24px',
+          border: '1px solid var(--border)',
+        }}
+      >
+        💡 <strong>Didn't get the email?</strong> Check your spam/junk folder or click below to resend.
+      </div>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <button
+          onClick={handleResendVerification}
+          disabled={resending || cooldown > 0}
+          style={{
+            background: cooldown > 0 ? 'var(--surface2)' : 'var(--primary)',
+            color: cooldown > 0 ? 'var(--text-muted)' : '#FFFFFF',
+            width: '100%',
+            height: '48px',
+            borderRadius: 'var(--radius-md)',
+            fontSize: '14px',
+            fontWeight: 600,
+            border: cooldown > 0 ? '1px solid var(--border)' : 'none',
+            cursor: (resending || cooldown > 0) ? 'not-allowed' : 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '8px',
+            transition: 'all 0.2s ease',
+          }}
+        >
+          {resending ? (
+            <Spinner size={16} color="#fff" />
+          ) : (
+            <Send size={16} />
+          )}
+          <span>{cooldown > 0 ? `Resend verification in ${cooldown}s` : 'Resend verification email'}</span>
+        </button>
+
+        <button
+          onClick={handleContinue}
+          style={{
+            background: 'linear-gradient(135deg, #4CAF50, #43A047)',
+            color: '#FFFFFF',
+            width: '100%',
+            height: '48px',
+            borderRadius: 'var(--radius-md)',
+            fontSize: '14px',
+            fontWeight: 700,
+            border: 'none',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '8px',
+            boxShadow: '0 4px 16px rgba(76,175,80,0.35)',
+            transition: 'all 0.2s ease',
+          }}
+        >
+          <span>Continue to App</span>
+        </button>
+
+        <button
+          onClick={() => navigate('/login')}
+          style={{
+            background: 'transparent',
+            color: 'var(--text-muted)',
+            width: '100%',
+            height: '40px',
+            borderRadius: 'var(--radius-md)',
+            fontSize: '13px',
+            fontWeight: 600,
+            border: 'none',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '6px',
+          }}
+        >
+          <ArrowLeft size={14} />
+          <span>Back to Sign In</span>
+        </button>
+      </div>
+    </div>
+  ) : (
     <>
       {/* Title & Subtitle */}
       <h1 style={{

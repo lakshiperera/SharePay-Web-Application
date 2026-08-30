@@ -4,14 +4,19 @@ import {
   signInWithEmailAndPassword,
   signOut,
   updateProfile,
-  PhoneAuthProvider,
   RecaptchaVerifier,
   signInWithPhoneNumber,
-  signInWithCredential,
   GoogleAuthProvider,
   OAuthProvider,
   signInWithPopup,
   sendPasswordResetEmail as firebaseSendPasswordResetEmail,
+  sendEmailVerification as firebaseSendEmailVerification,
+  verifyBeforeUpdateEmail as firebaseVerifyBeforeUpdateEmail,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  reload as firebaseReload,
+  confirmPasswordReset,
+  verifyPasswordResetCode,
 } from 'firebase/auth';
 import { doc, setDoc, getDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './firebase';
@@ -22,6 +27,12 @@ export const registerWithEmail = async ({ name, email, password, phone }) => {
   const cred = await createUserWithEmailAndPassword(auth, email, password);
   await updateProfile(cred.user, { displayName: name });
   await createUserDocument(cred.user, { name, email, phone, profileComplete: true });
+  // Send email verification link
+  try {
+    await firebaseSendEmailVerification(cred.user);
+  } catch (err) {
+    console.warn('Failed to send verification email on registration:', err);
+  }
   return cred.user;
 };
 
@@ -35,12 +46,50 @@ export const signUpWithEmail = async (email, password, name) => {
   const cred = await createUserWithEmailAndPassword(auth, email, password);
   await updateProfile(cred.user, { displayName: name });
   await createUserDocument(cred.user, { name, email, profileComplete: true });
+  // Send email verification link
+  try {
+    await firebaseSendEmailVerification(cred.user);
+  } catch (err) {
+    console.warn('Failed to send verification email on sign up:', err);
+  }
   return cred.user;
 };
 
 export const signInWithEmail = async (email, password) => {
   const cred = await signInWithEmailAndPassword(auth, email, password);
   return cred.user;
+};
+
+// ─── Email Verification ─────────────────────────────────────────────────────
+
+export const sendVerificationEmail = async (user = auth.currentUser) => {
+  if (!user) throw new Error('No user is currently signed in');
+  await firebaseSendEmailVerification(user);
+};
+
+export const reloadCurrentUser = async (user = auth.currentUser) => {
+  if (!user) return null;
+  await firebaseReload(user);
+  return auth.currentUser;
+};
+
+// ─── Update Email Verification ──────────────────────────────────────────────
+
+export const updateUserEmail = async (newEmail, currentPassword = null) => {
+  const user = auth.currentUser;
+  if (!user) throw new Error('No user is currently signed in');
+
+  const trimmedEmail = newEmail.trim();
+
+  // If the user has password provider and entered currentPassword, reauthenticate first
+  if (currentPassword && user.email) {
+    const credential = EmailAuthProvider.credential(user.email, currentPassword);
+    await reauthenticateWithCredential(user, credential);
+  }
+
+  // Sends verification email to the new email address before updating
+  await firebaseVerifyBeforeUpdateEmail(user, trimmedEmail);
+  return true;
 };
 
 // ─── Phone Auth ─────────────────────────────────────────────────────────────
@@ -126,7 +175,24 @@ export const logOut = () => signOut(auth);
 // ─── Password Reset ──────────────────────────────────────────────────────────
 
 export const sendPasswordResetEmail = async (email) => {
-  await firebaseSendPasswordResetEmail(auth, email);
+  if (!email || !email.trim()) throw new Error('Please enter a valid email address');
+  await firebaseSendPasswordResetEmail(auth, email.trim());
+};
+
+export const resetPassword = async (email) => {
+  if (!email || !email.trim()) throw new Error('Please enter a valid email address');
+  await firebaseSendPasswordResetEmail(auth, email.trim());
+};
+
+export const confirmResetPassword = async (oobCode, newPassword) => {
+  if (!oobCode) throw new Error('Invalid or expired reset code');
+  if (!newPassword || newPassword.length < 6) throw new Error('Password must be at least 6 characters');
+  await confirmPasswordReset(auth, oobCode, newPassword);
+};
+
+export const verifyResetCode = async (oobCode) => {
+  if (!oobCode) throw new Error('Invalid or expired reset code');
+  return await verifyPasswordResetCode(auth, oobCode);
 };
 
 // ─── User Document ───────────────────────────────────────────────────────────

@@ -75,13 +75,18 @@ export const SUPPORTED_CURRENCIES = [
 ];
 
 /** Returns locale string for a given currency code, falls back to 'en-US' */
-const localeForCurrency = (code) =>
+export const localeForCurrency = (code) =>
   SUPPORTED_CURRENCIES.find(c => c.code === code)?.locale ?? 'en-US';
 
-export const formatCurrency = (amount, currency = 'LKR') => {
-  return new Intl.NumberFormat(localeForCurrency(currency), {
+/** Returns symbol for a given currency code, falls back to '$' or the code itself */
+export const getCurrencySymbol = (code) =>
+  SUPPORTED_CURRENCIES.find(c => c.code === code)?.symbol ?? code ?? 'Rs';
+
+export const formatCurrency = (amount, currency) => {
+  const selectedCurrency = currency || (typeof window !== 'undefined' ? localStorage.getItem('sharepay_currency') : null) || 'LKR';
+  return new Intl.NumberFormat(localeForCurrency(selectedCurrency), {
     style: 'currency',
-    currency,
+    currency: selectedCurrency,
     minimumFractionDigits: 2,
   }).format(Math.abs(amount));
 };

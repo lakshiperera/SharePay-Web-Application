@@ -1,6 +1,7 @@
 // src/components/layout/MobileLayout.jsx
 import React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { EmailVerificationBanner } from '../common/EmailVerificationBanner';
 import {
   Home, Users, UserCheck, Activity, Plus, Settings,
 } from 'lucide-react';
@@ -73,6 +74,9 @@ export const MobileLayout = ({ children }) => {
 
       {/* PAGE CONTENT */}
       <div style={{ flex: 1, overflow: 'auto' }}>
+        <div style={{ padding: '12px 16px 0' }}>
+          <EmailVerificationBanner />
+        </div>
         {children}
       </div>
 

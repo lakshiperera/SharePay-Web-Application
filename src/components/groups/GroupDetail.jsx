@@ -20,7 +20,7 @@ import { Trash2, UserPlus } from 'lucide-react';
 export const GroupDetail = () => {
   const { groupId } = useParams();
   const navigate = useNavigate();
-  const { currentUser } = useAuth();
+  const { currentUser, currencySymbol } = useAuth();
 
   const [group, setGroup] = useState(null);
   const [expenses, setExpenses] = useState([]);
@@ -696,7 +696,7 @@ export const GroupDetail = () => {
                         <div style={{ marginTop: '4px' }}>
                           {isSettled ? (
                             <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 500 }}>
-                              ✓ Settled up (Rs. 0.00)
+                              ✓ Settled up ({formatCurrency(0)})
                             </span>
                           ) : (
                             <span style={{
@@ -761,7 +761,7 @@ export const GroupDetail = () => {
             <p style={{ color: 'var(--text-muted)', fontSize: '14px' }}>
               {memberMap[settleModal.from]?.name} pays {memberMap[settleModal.to]?.name}
             </p>
-            <Input label="Amount" type="number" prefix="Rs." value={settleAmount}
+            <Input label="Amount" type="number" prefix={currencySymbol} value={settleAmount}
               onChange={e => setSettleAmount(e.target.value)} />
             {parseFloat(settleAmount) > settleModal.amount && (
               <div style={{

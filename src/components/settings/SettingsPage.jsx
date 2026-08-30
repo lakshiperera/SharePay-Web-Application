@@ -6,14 +6,14 @@ import {
   EmailAuthProvider,
   reauthenticateWithCredential,
   updatePassword,
-  verifyBeforeUpdateEmail,
   PhoneAuthProvider,
 } from 'firebase/auth';
 import { auth } from '../../services/firebase';
 import { useAuth, applyTheme } from '../../context/AuthContext';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { updateUserSettings, updateUserProfile } from '../../services/userService';
-import { setupRecaptcha } from '../../services/authService';
+import { setupRecaptcha, updateUserEmail, sendVerificationEmail } from '../../services/authService';
+import { submitFeedback } from '../../services/feedbackService';
 import { SUPPORTED_CURRENCIES } from '../../utils/balanceCalculator';
 import { Button, Input, Card, PageHeader, Modal } from '../common/UI';
 import {
@@ -30,11 +30,13 @@ import {
   Bug,
   FileText,
   Lock,
+  CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react';
 
 export const SettingsPage = () => {
   const navigate = useNavigate();
-  const { currentUser, userProfile, refreshProfile } = useAuth();
+  const { currentUser, userProfile, refreshProfile, isEmailVerified } = useAuth();
   const isMobile = useIsMobile();
 
   // App Preferences State
@@ -56,7 +58,9 @@ export const SettingsPage = () => {
   // Email Modal State
   const [showEmailModal, setShowEmailModal] = useState(false);
   const [newEmail, setNewEmail] = useState('');
+  const [emailPassword, setEmailPassword] = useState('');
   const [emailLoading, setEmailLoading] = useState(false);
+  const [resendingVerification, setResendingVerification] = useState(false);
 
   // Phone Modal State
   const [showPhoneModal, setShowPhoneModal] = useState(false);
@@ -64,6 +68,11 @@ export const SettingsPage = () => {
   const [otp, setOtp] = useState('');
   const [phoneStep, setPhoneStep] = useState('phone'); // 'phone' | 'otp'
   const [phoneLoading, setPhoneLoading] = useState(false);
+
+  // Feedback Modal State
+  const [showFeedbackModal, setShowFeedbackModal] = useState(false);
+  const [feedbackMessage, setFeedbackMessage] = useState('');
+  const [feedbackLoading, setFeedbackLoading] = useState(false);
 
   useEffect(() => {
     if (userProfile?.settings?.preferences?.theme) {
@@ -92,6 +101,7 @@ export const SettingsPage = () => {
   // Handle Currency Change
   const handleCurrencyChange = async (newCurrency) => {
     setCurrency(newCurrency);
+    localStorage.setItem('sharepay_currency', newCurrency);
     if (currentUser) {
       setSavingPref(true);
       try {
@@ -104,6 +114,8 @@ export const SettingsPage = () => {
       } finally {
         setSavingPref(false);
       }
+    } else {
+      toast.success(`Default currency updated to ${newCurrency}`);
     }
   };
 
@@ -148,26 +160,56 @@ export const SettingsPage = () => {
     }
   };
 
+  // Handle Resend Verification for current email
+  const handleResendCurrentEmailVerification = async () => {
+    if (resendingVerification || !currentUser?.email) return;
+    setResendingVerification(true);
+    try {
+      await sendVerificationEmail(currentUser);
+      toast.success(`Verification link sent to ${currentUser.email}!`);
+    } catch (err) {
+      console.error('Email verification error:', err);
+      if (err.code === 'auth/too-many-requests') {
+        toast.error('Too many requests. Please wait a moment before trying again.');
+      } else {
+        toast.error(err.message || 'Failed to send verification email');
+      }
+    } finally {
+      setResendingVerification(false);
+    }
+  };
+
   // Handle Update Email
   const handleUpdateEmail = async (e) => {
     e.preventDefault();
-    if (!newEmail || !newEmail.includes('@')) {
+    const trimmedNewEmail = newEmail.trim();
+    if (!trimmedNewEmail || !trimmedNewEmail.includes('@') || !trimmedNewEmail.includes('.')) {
       toast.error('Please enter a valid email address');
+      return;
+    }
+
+    if (currentUser?.email && trimmedNewEmail.toLowerCase() === currentUser.email.toLowerCase()) {
+      toast.error('New email must be different from your current email');
       return;
     }
 
     setEmailLoading(true);
     try {
-      await verifyBeforeUpdateEmail(auth.currentUser, newEmail.trim());
-      await updateUserProfile(currentUser.uid, { email: newEmail.trim() });
-      await refreshProfile();
-      toast.success('Verification email sent! Check your inbox to confirm.');
+      await updateUserEmail(trimmedNewEmail, emailPassword);
+      toast.success(`Verification email sent to ${trimmedNewEmail}! Please click the link to confirm.`);
       setShowEmailModal(false);
       setNewEmail('');
+      setEmailPassword('');
     } catch (err) {
       console.error('Email update error:', err);
       if (err.code === 'auth/requires-recent-login') {
-        toast.error('Please log in again before changing your email');
+        toast.error('Please enter your current password to confirm email change');
+      } else if (err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
+        toast.error('Current password is incorrect');
+      } else if (err.code === 'auth/email-already-in-use') {
+        toast.error('This email is already in use by another account');
+      } else if (err.code === 'auth/invalid-email') {
+        toast.error('Please enter a valid email address');
       } else {
         toast.error(err.message || 'Failed to send verification email');
       }
@@ -221,6 +263,33 @@ export const SettingsPage = () => {
       toast.error(err.message || 'Failed to verify phone OTP');
     } finally {
       setPhoneLoading(false);
+    }
+  };
+
+  // Handle Submit Feedback
+  const handleFeedbackSubmit = async (e) => {
+    e.preventDefault();
+    if (!feedbackMessage || feedbackMessage.trim().length < 10) {
+      toast.error('Feedback message must be at least 10 characters');
+      return;
+    }
+
+    if (!currentUser) {
+      toast.error('You must be logged in to submit feedback');
+      return;
+    }
+
+    setFeedbackLoading(true);
+    try {
+      await submitFeedback(currentUser.uid, 'feedback', feedbackMessage.trim());
+      toast.success('Thanks! Your feedback was submitted.');
+      setShowFeedbackModal(false);
+      setFeedbackMessage('');
+    } catch (err) {
+      console.error('Feedback submit error:', err);
+      toast.error('Failed to submit feedback');
+    } finally {
+      setFeedbackLoading(false);
     }
   };
 
@@ -367,11 +436,7 @@ export const SettingsPage = () => {
             </button>
 
             {/* Update Email */}
-            <button
-              onClick={() => {
-                setNewEmail(userProfile?.email || '');
-                setShowEmailModal(true);
-              }}
+            <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -379,21 +444,97 @@ export const SettingsPage = () => {
                 padding: '14px 0',
                 borderBottom: '1px solid var(--border)',
                 width: '100%',
-                textAlign: 'left',
-                cursor: 'pointer',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <div
+                onClick={() => {
+                  setNewEmail('');
+                  setEmailPassword('');
+                  setShowEmailModal(true);
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '12px',
+                  cursor: 'pointer',
+                  flex: 1,
+                }}
+              >
                 <Mail size={18} color="var(--text-muted)" />
                 <div>
-                  <div style={{ fontWeight: 600, fontSize: '15px', color: 'var(--text)' }}>Update Email</div>
-                  <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
-                    {userProfile?.email || 'No email attached'}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span style={{ fontWeight: 600, fontSize: '15px', color: 'var(--text)' }}>Email Address</span>
+                    {currentUser?.email && (
+                      <span
+                        style={{
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          padding: '2px 8px',
+                          borderRadius: 'var(--radius-full)',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          background: isEmailVerified ? 'rgba(76, 175, 80, 0.15)' : '#FEF3C7',
+                          color: isEmailVerified ? '#2E7D32' : '#92400E',
+                        }}
+                      >
+                        {isEmailVerified ? (
+                          <>
+                            <CheckCircle2 size={12} /> Verified
+                          </>
+                        ) : (
+                          <>
+                            <AlertTriangle size={12} /> Unverified
+                          </>
+                        )}
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                    {userProfile?.email || currentUser?.email || 'No email attached'}
                   </div>
                 </div>
               </div>
-              <span style={{ color: 'var(--text-muted)', fontSize: '18px' }}>›</span>
-            </button>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                {!isEmailVerified && currentUser?.email && (
+                  <button
+                    onClick={handleResendCurrentEmailVerification}
+                    disabled={resendingVerification}
+                    style={{
+                      background: 'var(--primary-light)',
+                      color: 'var(--primary)',
+                      border: 'none',
+                      borderRadius: 'var(--radius-md)',
+                      padding: '5px 10px',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      cursor: resendingVerification ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    {resendingVerification ? 'Sending...' : 'Verify'}
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    setNewEmail('');
+                    setEmailPassword('');
+                    setShowEmailModal(true);
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--text-muted)',
+                    cursor: 'pointer',
+                    padding: '4px 8px',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                  }}
+                >
+                  Change ›
+                </button>
+              </div>
+            </div>
 
             {/* Update Phone */}
             <button
@@ -501,7 +642,8 @@ export const SettingsPage = () => {
                 size="sm"
                 style={{ flex: 1, minWidth: '140px' }}
                 onClick={() => {
-                  window.location.href = 'mailto:support@sharepay.app?subject=SharePay%20Feedback';
+                  setFeedbackMessage('');
+                  setShowFeedbackModal(true);
                 }}
               >
                 <MessageSquare size={15} /> Send Feedback
@@ -511,7 +653,7 @@ export const SettingsPage = () => {
                 size="sm"
                 style={{ flex: 1, minWidth: '140px' }}
                 onClick={() => {
-                  window.open('https://drive.google.com', '_blank');
+                  window.open('https://forms.gle/D7TT9LkG64jAkhqNA', '_blank');
                 }}
               >
                 <Bug size={15} /> Report a Bug
@@ -522,6 +664,55 @@ export const SettingsPage = () => {
       </div>
 
       {/* ── MODALS ─────────────────────────────────────────────────────────── */}
+
+      {/* Send Feedback Modal */}
+      <Modal open={showFeedbackModal} onClose={() => setShowFeedbackModal(false)} title="Send Feedback">
+        <form onSubmit={handleFeedbackSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <label style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)' }}>
+              Your Feedback or Suggestion
+            </label>
+            <textarea
+              required
+              minLength={10}
+              placeholder="Tell us what you like or what can be improved (at least 10 characters)..."
+              value={feedbackMessage}
+              onChange={(e) => setFeedbackMessage(e.target.value)}
+              rows={5}
+              style={{
+                width: '100%',
+                padding: '12px 16px',
+                background: 'var(--surface2)',
+                border: '1.5px solid var(--border)',
+                borderRadius: 'var(--radius-md)',
+                color: 'var(--text)',
+                fontSize: '15px',
+                outline: 'none',
+                fontFamily: 'inherit',
+                resize: 'vertical',
+                minHeight: '100px',
+                transition: 'all 0.2s ease',
+              }}
+              onFocus={(e) => {
+                e.target.style.borderColor = 'var(--border-focus)';
+                e.target.style.boxShadow = '0 0 0 3px var(--primary-glow)';
+              }}
+              onBlur={(e) => {
+                e.target.style.borderColor = 'var(--border)';
+                e.target.style.boxShadow = 'none';
+              }}
+            />
+          </div>
+          <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
+            <Button fullWidth variant="ghost" type="button" onClick={() => setShowFeedbackModal(false)}>
+              Cancel
+            </Button>
+            <Button fullWidth loading={feedbackLoading} type="submit" disabled={feedbackMessage.trim().length < 10}>
+              Submit Feedback
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Change Password Modal */}
       <Modal open={showPasswordModal} onClose={() => setShowPasswordModal(false)} title="Change Password">
@@ -562,25 +753,65 @@ export const SettingsPage = () => {
       </Modal>
 
       {/* Update Email Modal */}
-      <Modal open={showEmailModal} onClose={() => setShowEmailModal(false)} title="Update Email">
+      <Modal open={showEmailModal} onClose={() => setShowEmailModal(false)} title="Update Email Address">
         <form onSubmit={handleUpdateEmail} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div>
+            <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Current Email</label>
+            <div
+              style={{
+                marginTop: '4px',
+                padding: '10px 14px',
+                background: 'var(--surface2)',
+                borderRadius: 'var(--radius-md)',
+                color: 'var(--text)',
+                fontSize: '14px',
+                fontWeight: 500,
+                border: '1px solid var(--border)',
+              }}
+            >
+              {currentUser?.email || 'None'}
+            </div>
+          </div>
+
           <Input
             type="email"
             label="New Email Address"
-            placeholder="name@example.com"
+            placeholder="newemail@example.com"
             value={newEmail}
             onChange={(e) => setNewEmail(e.target.value)}
             required
           />
-          <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            A confirmation link will be sent to this email to complete the verification.
-          </p>
-          <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
+
+          {currentUser?.providerData?.some((p) => p.providerId === 'password') && (
+            <Input
+              type="password"
+              label="Current Password (for verification)"
+              placeholder="Enter your current password"
+              value={emailPassword}
+              onChange={(e) => setEmailPassword(e.target.value)}
+            />
+          )}
+
+          <div
+            style={{
+              background: 'var(--surface2)',
+              borderRadius: 'var(--radius-md)',
+              padding: '12px 14px',
+              border: '1px solid var(--border)',
+              fontSize: '12px',
+              color: 'var(--text-muted)',
+              lineHeight: '1.5',
+            }}
+          >
+            🔒 <strong>Verification Process:</strong> A confirmation link will be sent to the new email address. Once you click that link, your email will automatically update across your account.
+          </div>
+
+          <div style={{ display: 'flex', gap: '10px', marginTop: '6px' }}>
             <Button fullWidth variant="ghost" type="button" onClick={() => setShowEmailModal(false)}>
               Cancel
             </Button>
             <Button fullWidth loading={emailLoading} type="submit">
-              Send Verification
+              Send Verification Email
             </Button>
           </div>
         </form>
@@ -632,3 +863,4 @@ export const SettingsPage = () => {
     </div>
   );
 };
+

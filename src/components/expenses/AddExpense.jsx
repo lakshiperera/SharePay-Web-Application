@@ -13,7 +13,7 @@ import { UserSearch } from '../common/UserSearch';
 export const AddExpense = () => {
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const { currentUser, userProfile } = useAuth();
+  const { currentUser, userProfile, currencySymbol, formatCurrency } = useAuth();
 
   const [loading, setLoading] = useState(false);
   const [groups, setGroups] = useState([]);
@@ -138,7 +138,7 @@ export const AddExpense = () => {
           onChange={e => setDescription(e.target.value)} />
 
         {/* Amount */}
-        <Input label="Total Amount" type="number" placeholder="0.00" prefix="Rs."
+        <Input label="Total Amount" type="number" placeholder="0.00" prefix={currencySymbol}
           value={amount} onChange={e => setAmount(e.target.value)} />
 
         {/* Category */}
@@ -210,7 +210,7 @@ export const AddExpense = () => {
                     </p>
                     {splitType === SPLIT_TYPES.EQUAL && (
                       <p style={{ fontSize: '12px', color: 'var(--primary)' }}>
-                        Rs. {getEqualShare()}
+                        {formatCurrency(parseFloat(getEqualShare()) || 0)}
                       </p>
                     )}
                   </div>

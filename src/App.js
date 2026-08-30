@@ -60,6 +60,7 @@ function AppRoutes() {
       {/* Invite page is public (shows preview) but also works when authenticated */}
       <Route path="/invite/:token" element={<InvitePage />} />
       <Route path="/reset" element={<PublicRoute><ResetPasswordPage /></PublicRoute>} />
+      <Route path="/forgot-password" element={<PublicRoute><ResetPasswordPage /></PublicRoute>} />
       <Route path="/onboarding" element={<ProtectedRoute><OnboardingPage /></ProtectedRoute>} />
       <Route path="/*" element={
         <ProtectedRoute>
