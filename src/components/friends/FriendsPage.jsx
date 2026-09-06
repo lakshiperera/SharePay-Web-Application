@@ -8,7 +8,7 @@ import { getUserById } from '../../services/userService';
 import { getRemainingBalanceAmount } from '../../services/remainingBalanceService';
 import { recordAutoSettlement } from '../../services/settlementService';
 import { formatCurrency } from '../../utils/balanceCalculator';
-import { Card, Avatar, Button, Spinner, EmptyState, PageHeader } from '../common/UI';
+import { Card, Avatar, Button, Spinner, EmptyState, PageHeader, Badge } from '../common/UI';
 import { ExpenseLinks } from '../common/ExpenseLinks';
 
 export const FriendsPage = () => {
@@ -70,6 +70,7 @@ export const FriendsPage = () => {
           ...u,
           balance: finalBalances[u.id]?.amount || 0,
           expenseLinks: finalBalances[u.id]?.expenseLinks || [],
+          settleRequestStatus: finalBalances[u.id]?.settleRequestStatus || null,
         }));
         setFriends(list.sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance)));
         setAutoSettledFriends(autoSettledResult);
@@ -98,12 +99,18 @@ export const FriendsPage = () => {
               const settled = Math.abs(f.balance) < 0.01;
               const isAutoSettled = Boolean(autoSettledFriends[f.id]);
               const autoMeta = autoSettledFriends[f.id] || {};
+              const isPending = f.settleRequestStatus === 'pending';
               return (
                 <Card key={f.id} onClick={() => navigate(`/friends/${f.id}`)} style={{ padding: 'var(--space-lg)', borderLeft: `3px solid ${f.balance > 0 ? 'var(--primary)' : 'var(--danger)'}` }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-lg)', marginBottom: '10px' }}>
                     <Avatar name={f.name} color={f.avatarColor} size={42} />
                     <div style={{ flex: 1 }}>
-                      <p style={{ fontWeight: 700, fontSize: '15px', color: 'var(--text)' }}>{f.name}</p>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <p style={{ fontWeight: 700, fontSize: '15px', color: 'var(--text)', margin: 0 }}>{f.name}</p>
+                        {isPending && (
+                          <Badge color="#EA580C" bg="#FFF7ED">Pending</Badge>
+                        )}
+                      </div>
                       {isAutoSettled && (
                         <p style={{ fontSize: '12px', color: '#2196F3', fontWeight: 600, marginTop: '4px' }}>
                           {autoMeta.message}

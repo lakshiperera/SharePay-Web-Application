@@ -17,6 +17,6 @@
     "database": "(default)",
     "location": "asia-south1",
     "rules": "firestore.rules",
-    "indexes": "y"
+    "indexes": "firestore.indexes.json"
   }
 }

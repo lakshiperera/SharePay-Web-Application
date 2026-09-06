@@ -1,10 +1,15 @@
 // src/services/settlementService.js
 import {
-  collection, doc, addDoc, getDocs, updateDoc,
+  collection, doc, addDoc, getDoc, getDocs, updateDoc,
   query, where, serverTimestamp, writeBatch, orderBy, Timestamp,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { createRemainingBalance, checkAndAutoSettle } from './remainingBalanceService';
+import {
+  notifySettleRequest,
+  notifySettleReminder,
+  notifySettleConfirmed,
+} from './notificationService';
 
 // ─── Record Settlement ────────────────────────────────────────────────────────
 /**
@@ -18,7 +23,7 @@ import { createRemainingBalance, checkAndAutoSettle } from './remainingBalanceSe
  * @param {string} params.note - Optional note
  * @returns {Promise<{settId: string, isPartial: boolean, remaining: number, autoSettled: boolean}>}
  */
-export const recordSettlement = async ({ payerId, receiverId, amount, exactOwed, groupId, note, type = 'manual' }) => {
+export const recordSettlement = async ({ payerId, receiverId, amount, exactOwed, groupId, note, type = 'manual', expenseId = null }) => {
   let autoSettleResult = { autoSettled: false, leftover: 0, docId: null };
   
   const amountPaid = parseFloat(amount);
@@ -48,6 +53,7 @@ export const recordSettlement = async ({ payerId, receiverId, amount, exactOwed,
     autoSettled: autoSettleResult.autoSettled,
     leftover: autoSettleResult.leftover,
     groupId: groupId || null,
+    expenseId: expenseId || null,
     note: note || '',
     createdAt: Timestamp.now(),
   });
@@ -194,6 +200,27 @@ export const getUserSettlements = async (uid) => {
   return all.sort((a, b) => b.createdAt?.seconds - a.createdAt?.seconds);
 };
 
+// ─── Get Group Settlements Received By User ────────────────────────────────────
+/**
+ * Fetch settlements where user is the receiver AND the settlement belongs to a group.
+ * Replaces the direct `where('groupId', '!=', null)` inequality query in Dashboard.jsx.
+ * The groupId filter is applied client-side to avoid needing a composite inequality index.
+ * @param {string} uid - UID of the receiving user
+ * @returns {Promise<Object[]>}
+ */
+export const getGroupSettlementsReceivedByUser = async (uid) => {
+  const snap = await getDocs(
+    query(
+      collection(db, 'settlements'),
+      where('receiverId', '==', uid),
+      orderBy('createdAt', 'desc')
+    )
+  );
+  return snap.docs
+    .map(d => ({ id: d.id, ...d.data() }))
+    .filter(s => s.groupId != null);
+};
+
 // ─── Get Partial Payment Info ─────────────────────────────────────────────────
 /**
  * Get partial payment info between two users (most recent partial settlement if any)
@@ -219,3 +246,247 @@ export const getPartialPaymentInfo = async (payerId, receiverId) => {
     settlementId: snap.docs[0].id,
   };
 };
+
+// ─── Settlement Requests (Pending State) ─────────────────────────────────────
+
+/**
+ * Create a settlement request from creditor → debtor
+ * (creditor = person who is owed money; debtor = person who owes)
+ * @param {Object} p
+ * @param {string} p.creditorId - user who is owed (requests payment)
+ * @param {string} p.debtorId   - user who owes
+ * @param {number} p.amount     - exact amount being requested
+ * @param {string} [p.note]     - optional note
+ * @param {string} [p.groupId]  - optional group context
+ * @returns {Promise<string>} - document ID
+ */
+export const createSettlementRequest = async ({ creditorId, debtorId, amount, note = '', groupId = null }) => {
+  // Prevent duplicate pending requests between the same pair
+  const existing = await getPendingSettlementRequestBetween(creditorId, debtorId);
+  if (existing) {
+    throw new Error('A pending settlement request already exists between you and this person.');
+  }
+
+  const ref = await addDoc(collection(db, 'settlementRequests'), {
+    creditorId,
+    debtorId,
+    amount: parseFloat(amount),
+    note,
+    groupId,
+    status: 'pending',        // pending | approved | rejected
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return ref.id;
+};
+
+/**
+ * Get all pending settlement requests where user is the debtor (incoming)
+ * @param {string} uid
+ */
+export const getIncomingSettlementRequests = async (uid) => {
+  const q = query(
+    collection(db, 'settlementRequests'),
+    where('debtorId', '==', uid),
+    where('status', '==', 'pending'),
+    orderBy('createdAt', 'desc')
+  );
+  const snap = await getDocs(q);
+  return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+};
+
+/**
+ * Get all settlement requests where user is the creditor (outgoing)
+ * @param {string} uid
+ */
+export const getOutgoingSettlementRequests = async (uid) => {
+  const q = query(
+    collection(db, 'settlementRequests'),
+    where('creditorId', '==', uid),
+    orderBy('createdAt', 'desc')
+  );
+  const snap = await getDocs(q);
+  return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+};
+
+/**
+ * Check if there is already a pending settlement request between two users
+ * (in either direction)
+ * @param {string} uid1
+ * @param {string} uid2
+ * @returns {Promise<Object|null>}
+ */
+export const getPendingSettlementRequestBetween = async (uid1, uid2) => {
+  const [q1snap, q2snap] = await Promise.all([
+    getDocs(query(
+      collection(db, 'settlementRequests'),
+      where('creditorId', '==', uid1),
+      where('debtorId', '==', uid2),
+      where('status', '==', 'pending')
+    )),
+    getDocs(query(
+      collection(db, 'settlementRequests'),
+      where('creditorId', '==', uid2),
+      where('debtorId', '==', uid1),
+      where('status', '==', 'pending')
+    )),
+  ]);
+  if (!q1snap.empty) return { id: q1snap.docs[0].id, ...q1snap.docs[0].data() };
+  if (!q2snap.empty) return { id: q2snap.docs[0].id, ...q2snap.docs[0].data() };
+  return null;
+};
+
+/**
+ * Respond to an incoming settlement request
+ * @param {Object} p
+ * @param {string} p.requestId      - ID of the settlementRequest doc
+ * @param {'approved'|'rejected'} p.action
+ * @param {string} p.responderId    - UID of user responding (should be debtor)
+ * @returns {Promise<{settlementId?: string}>}
+ */
+export const respondToSettlementRequest = async ({ requestId, action, responderId }) => {
+  const reqRef = doc(db, 'settlementRequests', requestId);
+  const reqSnap = await getDoc(reqRef);
+  if (!reqSnap.exists()) throw new Error('Settlement request not found.');
+
+  const data = reqSnap.data();
+  if (data.status !== 'pending') throw new Error('This request has already been responded to.');
+  if (data.debtorId !== responderId) throw new Error('You are not the debtor of this request.');
+
+  if (action === 'rejected') {
+    await updateDoc(reqRef, { status: 'rejected', updatedAt: serverTimestamp() });
+    return { rejected: true };
+  }
+
+  // action === 'approved' → record the settlement
+  const result = await recordSettlement({
+    payerId: data.debtorId,
+    receiverId: data.creditorId,
+    amount: data.amount,
+    exactOwed: data.amount,
+    groupId: data.groupId || null,
+    note: data.note || `Approved settlement request`,
+    type: 'request',
+  });
+
+  await updateDoc(reqRef, {
+    status: 'approved',
+    settlementId: result.settId,
+    updatedAt: serverTimestamp(),
+  });
+
+  return { settlementId: result.settId, approved: true };
+};
+
+// ─── Direct Balance Request / Remind / Mark as Paid ─────────────────────────
+
+/**
+ * Debtor requests settlement on a balance document.
+ * Sets settleRequestStatus='pending', settleRequestedAt=serverTimestamp(), settleRequestedBy=debtorUid
+ * and creates a notification of type 'settle_request' for the creditor.
+ */
+export const requestBalanceSettlement = async ({ balanceId, debtorUid, creditorUid, amount, debtorName, creditorName, currency = 'LKR' }) => {
+  const balRef = doc(db, 'balances', balanceId);
+  const balSnap = await getDoc(balRef);
+  const balData = balSnap.exists() ? balSnap.data() : null;
+  const expenseId = balData?.expenseId || null;
+  const groupId = balData?.groupId || null;
+
+  await updateDoc(balRef, {
+    settleRequestStatus: 'pending',
+    settleRequestedAt: serverTimestamp(),
+    settleRequestedBy: debtorUid,
+  });
+
+  await notifySettleRequest({
+    debtorUid,
+    creditorUid,
+    amount,
+    debtorName,
+    creditorName,
+    balanceId,
+    expenseId,
+    groupId,
+    currency,
+  });
+};
+
+/**
+ * Creditor sends a reminder to debtor on a balance document.
+ * Updates lastRemindedAt on the balance doc and writes a notification (type: 'settle_reminder').
+ */
+export const sendBalanceReminder = async ({ balanceId, creditorUid, debtorUid, amount, creditorName, debtorName, currency = 'LKR', isAutomatic = false }) => {
+  const balRef = doc(db, 'balances', balanceId);
+  const balSnap = await getDoc(balRef);
+  const balData = balSnap.exists() ? balSnap.data() : null;
+  const expenseId = balData?.expenseId || null;
+  const groupId = balData?.groupId || null;
+  const originalRequestedAt = balData?.settleRequestedAt || balData?.createdAt || null;
+
+  await updateDoc(balRef, {
+    lastRemindedAt: serverTimestamp(),
+  });
+
+  await notifySettleReminder({
+    creditorUid,
+    debtorUid,
+    amount,
+    creditorName,
+    debtorName,
+    balanceId,
+    expenseId,
+    groupId,
+    currency,
+    originalRequestedAt,
+    isAutomatic,
+  });
+};
+
+/**
+ * Creditor marks a pending balance as paid (Mark as Paid).
+ * Sets isSettled=true, settleRequestStatus='settled', settledAt=serverTimestamp(),
+ * records the settlement via recordSettlement(), and sends notification (type: 'settle_confirmed').
+ */
+export const markBalanceAsPaid = async ({ balanceId, debtorId, creditorId, amount, creditorName, debtorName, groupId = null, currency = 'LKR' }) => {
+  const balRef = doc(db, 'balances', balanceId);
+  const balSnap = await getDoc(balRef);
+  const balData = balSnap.exists() ? balSnap.data() : null;
+  const expenseId = balData?.expenseId || null;
+  const exactAmount = parseFloat(amount || balData?.amount || 0);
+
+  // Record settlement in settlements collection
+  const result = await recordSettlement({
+    payerId: debtorId,
+    receiverId: creditorId,
+    amount: exactAmount,
+    exactOwed: exactAmount,
+    groupId: groupId || balData?.groupId || null,
+    note: 'Marked as paid',
+    type: 'request',
+    expenseId,
+  });
+
+  // Ensure this specific balance doc has settleRequestStatus='settled'
+  await updateDoc(balRef, {
+    isSettled: true,
+    settleRequestStatus: 'settled',
+    settledAt: serverTimestamp(),
+    settlementId: result.settId,
+  });
+
+  // Notify debtor
+  await notifySettleConfirmed({
+    creditorUid: creditorId,
+    debtorUid: debtorId,
+    amount: exactAmount,
+    creditorName,
+    debtorName,
+    balanceId,
+    expenseId,
+    groupId: groupId || balData?.groupId || null,
+    currency,
+  });
+
+  return result;
+};
+

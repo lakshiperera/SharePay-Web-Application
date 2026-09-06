@@ -21,6 +21,8 @@ import { ExpenseDetail } from './components/expenses/ExpenseDetail';
 import { FriendsPage } from './components/friends/FriendsPage';
 import { FriendDetailPage } from './pages/FriendDetailPage';
 import { InvitePage } from './pages/InvitePage';
+import { SettlementRequestsPage } from './pages/SettlementRequestsPage';
+import { NotificationsPage } from './components/notifications/NotificationsPage';
 import { Spinner } from './components/common/UI';
 import './styles/globals.css';
 
@@ -73,6 +75,8 @@ function AppRoutes() {
               <Route path="/expenses/:expenseId" element={<ExpenseDetail />} />
               <Route path="/friends" element={<FriendsPage />} />
               <Route path="/friends/:id" element={<FriendDetailPage />} />
+              <Route path="/settlement-requests" element={<SettlementRequestsPage />} />
+              <Route path="/notifications" element={<NotificationsPage />} />
               <Route path="/activity" element={<ActivityPage />} />
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/settings" element={<SettingsPage />} />

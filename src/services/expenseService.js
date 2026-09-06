@@ -409,6 +409,23 @@ export const getUserBalances = async (uid) => {
       }
     });
 
+    // Find relevant balance entries between uid and otherUid
+    const friendEntries = [...creditorEntries, ...debtorEntries].filter(
+      entry => (entry.creditorId === uid && entry.debtorId === otherUid) ||
+               (entry.debtorId === uid && entry.creditorId === otherUid)
+    );
+
+    // Get latest active balance entry
+    const primaryBalanceEntry = friendEntries[0] || null;
+
+    // Check if any active entry has a pending settleRequest
+    const pendingEntry = friendEntries.find(e => e.settleRequestStatus === 'pending') || null;
+    const settleRequestStatus = pendingEntry ? 'pending' : (primaryBalanceEntry?.settleRequestStatus || null);
+    const settleRequestedAt = pendingEntry?.settleRequestedAt || primaryBalanceEntry?.settleRequestedAt || null;
+    const settleRequestedBy = pendingEntry?.settleRequestedBy || primaryBalanceEntry?.settleRequestedBy || null;
+    const lastRemindedAt = friendEntries.find(e => e.lastRemindedAt)?.lastRemindedAt || primaryBalanceEntry?.lastRemindedAt || null;
+    const balanceDocId = pendingEntry?.id || primaryBalanceEntry?.id || null;
+
     // Backward-compat: description = most recent expense desc
     const description = expenseLinks.length > 0 ? expenseLinks[expenseLinks.length - 1].description : '';
 
@@ -418,9 +435,14 @@ export const getUserBalances = async (uid) => {
       expenseDate: oldestDate,
       expenseIds: eids,
       expenseLinks, // [{ expenseId, description }]
+      balanceDocId,
+      settleRequestStatus,
+      settleRequestedAt,
+      settleRequestedBy,
+      lastRemindedAt,
+      rawEntries: friendEntries,
     };
   }
-
 
   return balancesWithDescriptions;
 };

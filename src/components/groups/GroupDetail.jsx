@@ -1,6 +1,5 @@
-// src/components/groups/GroupDetail.jsx
 import React, { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../context/AuthContext';
 import { getGroup, getGroupExpenses, addMemberToGroup, removeMemberFromGroup } from '../../services/groupService';
@@ -14,12 +13,13 @@ import { UserSearch } from '../common/UserSearch';
 import { format } from 'date-fns';
 import { collection, getDocs, query, where } from 'firebase/firestore';
 import { db } from '../../services/firebase';
-import { Trash2, UserPlus } from 'lucide-react';
+import { Trash2, UserPlus, BarChart3, PieChart, TrendingUp, LineChart, Zap } from 'lucide-react';
 
 
 export const GroupDetail = () => {
   const { groupId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { currentUser, currencySymbol } = useAuth();
 
   const [group, setGroup] = useState(null);
@@ -29,6 +29,7 @@ export const GroupDetail = () => {
   const [balances, setBalances] = useState({});
   const [transactions, setTransactions] = useState([]);
   const [unsettledBalances, setUnsettledBalances] = useState([]);
+  const [settledBalances, setSettledBalances] = useState([]);
   const [inviteLink, setInviteLink] = useState(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [copySuccess, setCopySuccess] = useState(false);
@@ -162,11 +163,16 @@ export const GroupDetail = () => {
       allMembers.forEach(m => { memberMap[m.id] = m; });
 
       // Calculate group balances
-      const balQ1 = await getDocs(query(collection(db, 'balances'), where('groupId', '==', groupId), where('isSettled', '==', false)));
+      const [balQ1, settledBalQ] = await Promise.all([
+        getDocs(query(collection(db, 'balances'), where('groupId', '==', groupId), where('isSettled', '==', false))),
+        getDocs(query(collection(db, 'balances'), where('groupId', '==', groupId), where('isSettled', '==', true))),
+      ]);
       const allBals = balQ1.docs.map(d => ({ id: d.id, ...d.data() }));
+      const allSettledBals = settledBalQ.docs.map(d => ({ id: d.id, ...d.data() }));
       
-      // Store all unsettled balances for display in settle tab
+      // Store all unsettled and settled balances
       setUnsettledBalances(allBals);
+      setSettledBalances(allSettledBals);
 
       // Build group-level balance map
       const groupBalMap = {};
@@ -198,6 +204,36 @@ export const GroupDetail = () => {
   };
 
   useEffect(() => { load(); }, [groupId]);
+
+  // After data loads, honour the hash or query params from navigation
+  useEffect(() => {
+    if (loading) return;
+    const searchParams = new URLSearchParams(location.search);
+    const tabParam = searchParams.get('tab');
+    if (tabParam === 'summary') {
+      setActiveTab('summary');
+      return;
+    }
+
+    const hash = location.hash;
+    if (!hash) return;
+
+    if (hash.startsWith('#expense-')) {
+      setActiveTab('expenses');
+    } else if (hash.startsWith('#balance-')) {
+      setActiveTab('balances');
+    }
+
+    setTimeout(() => {
+      const el = document.getElementById(hash.slice(1));
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.style.transition = 'box-shadow 0.3s ease';
+        el.style.boxShadow = '0 0 0 3px var(--primary)';
+        setTimeout(() => { el.style.boxShadow = ''; }, 2000);
+      }
+    }, 100);
+  }, [loading, location.hash, location.search]);
 
   const handleSettle = async () => {
     if (!settleAmount || parseFloat(settleAmount) <= 0) return toast.error('Enter valid amount');
@@ -392,7 +428,7 @@ export const GroupDetail = () => {
           display: 'flex', background: 'var(--bg-card2)', borderRadius: '12px',
           padding: '4px', marginBottom: '16px',
         }}>
-          {['expenses', 'balances', 'settle', 'members'].map(t => (
+          {['expenses', 'balances', 'settle', 'summary', 'members'].map(t => (
             <button key={t} onClick={() => setActiveTab(t)}
               style={{
                 flex: 1, padding: '10px', borderRadius: '10px', fontWeight: 600,
@@ -405,6 +441,762 @@ export const GroupDetail = () => {
             </button>
           ))}
         </div>
+
+        {/* Summary tab */}
+        {activeTab === 'summary' && (() => {
+          const totalSpent = calculatePeriodTotal(timePeriod);
+          const activeMemberCount = members.length || 1;
+          const avgPerPerson = totalSpent / activeMemberCount;
+
+          // Date bounds for current period
+          const now = new Date();
+          now.setHours(0, 0, 0, 0);
+          let startDate = new Date(0);
+          let endDate = new Date();
+          if (timePeriod === 'weekly') {
+            const dayOfWeek = now.getDay();
+            const diff = now.getDate() - dayOfWeek + (dayOfWeek === 0 ? -6 : 1);
+            startDate = new Date(now.setDate(diff));
+            endDate = new Date(startDate);
+            endDate.setDate(startDate.getDate() + 6);
+            endDate.setHours(23, 59, 59, 999);
+          } else if (timePeriod === 'monthly') {
+            startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+            endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+          }
+
+          const filteredExpenses = timePeriod === 'all'
+            ? expenses
+            : expenses.filter(exp => {
+                const expDate = new Date(exp.date);
+                return expDate >= startDate && expDate <= endDate;
+              });
+
+          // 1. My total paid for group
+          const myTotalPaidForGroup = filteredExpenses
+            .filter(exp => exp.paidBy === currentUser.uid)
+            .reduce((sum, exp) => sum + (exp.amount || 0), 0);
+
+          // 2. Settled to me
+          const settledToMe = settledBalances
+            .filter(bal => bal.creditorId === currentUser.uid)
+            .reduce((sum, bal) => sum + (bal.amount || 0), 0);
+
+          // 3. Member spending calculation for "Who Paid Most"
+          const whoPaidMap = {};
+          members.forEach(m => { whoPaidMap[m.id] = 0; });
+          filteredExpenses.forEach(exp => {
+            if (whoPaidMap[exp.paidBy] !== undefined) {
+              whoPaidMap[exp.paidBy] += (exp.amount || 0);
+            }
+          });
+          const whoPaidList = members
+            .map(m => ({
+              id: m.id,
+              name: m.name,
+              avatarColor: m.avatarColor,
+              amount: whoPaidMap[m.id] || 0,
+              isCurrentUser: m.id === currentUser?.uid,
+            }))
+            .sort((a, b) => b.amount - a.amount);
+          const maxPaid = Math.max(...whoPaidList.map(w => w.amount), 1);
+
+          // 4. Category breakdown calculation
+          const catTotals = {};
+          filteredExpenses.forEach(exp => {
+            const cat = exp.category || 'other';
+            catTotals[cat] = (catTotals[cat] || 0) + (exp.amount || 0);
+          });
+          const categoryList = Object.keys(catTotals)
+            .map(catKey => {
+              const catInfo = EXPENSE_CATEGORIES.find(c => c.value === catKey) || { label: catKey, emoji: '📦', color: '#6B7280' };
+              const amount = catTotals[catKey];
+              const percentage = totalSpent > 0 ? (amount / totalSpent) * 100 : 0;
+              return {
+                key: catKey,
+                label: catInfo.label,
+                emoji: catInfo.emoji,
+                color: catInfo.color || '#6B7280',
+                amount,
+                percentage,
+              };
+            })
+            .filter(c => c.amount > 0)
+            .sort((a, b) => b.amount - a.amount);
+
+          // Build SVG Donut slices
+          let accumulatedPercentage = 0;
+          const donutSlices = categoryList.map(item => {
+            const strokeDasharray = `${item.percentage} ${100 - item.percentage}`;
+            const strokeDashoffset = -accumulatedPercentage;
+            accumulatedPercentage += item.percentage;
+            return {
+              ...item,
+              strokeDasharray,
+              strokeDashoffset,
+            };
+          });
+
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              {/* 1. Total Spent Overview Card */}
+              <Card style={{
+                background: 'linear-gradient(135deg, #EEF8F0 0%, #F9FCF7 100%)',
+                border: '1px solid var(--border)',
+                padding: '20px',
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px' }}>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-muted)', fontSize: '13px', fontWeight: 600 }}>
+                      <TrendingUp size={16} color="var(--primary)" />
+                      {timePeriod === 'weekly' ? 'This Week (Mon – Sun)' : timePeriod === 'monthly' ? 'This Month (1 – End)' : 'All Time Spending'}
+                    </div>
+                    <p style={{ fontSize: '30px', fontWeight: 800, color: 'var(--primary)', margin: '8px 0 0 0' }}>
+                      {formatCurrency(totalSpent)}
+                    </p>
+                  </div>
+
+                  {/* Period Filter Buttons */}
+                  <div style={{ display: 'flex', gap: '6px', background: 'var(--surface2)', padding: '3px', borderRadius: '8px' }}>
+                    {['weekly', 'monthly', 'all'].map(p => (
+                      <button
+                        key={p}
+                        onClick={() => setTimePeriod(p)}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: '6px',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          border: 'none',
+                          cursor: 'pointer',
+                          transition: 'all 0.2s',
+                          background: timePeriod === p ? 'var(--primary)' : 'transparent',
+                          color: timePeriod === p ? '#FFFFFF' : 'var(--text-muted)',
+                        }}
+                      >
+                        {p === 'weekly' ? 'Week' : p === 'monthly' ? 'Month' : 'All'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Sub Stats Row */}
+                <div style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+                  gap: '12px',
+                  paddingTop: '14px',
+                  borderTop: '1px solid rgba(0,0,0,0.06)',
+                }}>
+                  <div style={{ background: 'var(--surface)', padding: '10px 14px', borderRadius: '8px', border: '1px solid var(--border)' }}>
+                    <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>Avg / Person</span>
+                    <p style={{ fontSize: '16px', fontWeight: 800, color: 'var(--text)', margin: '4px 0 0 0' }}>
+                      {formatCurrency(avgPerPerson)}
+                    </p>
+                  </div>
+
+                  <div style={{ background: 'var(--surface)', padding: '10px 14px', borderRadius: '8px', border: '1px solid var(--border)' }}>
+                    <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>You Paid for Group</span>
+                    <p style={{ fontSize: '16px', fontWeight: 800, color: 'var(--primary)', margin: '4px 0 0 0' }}>
+                      {formatCurrency(myTotalPaidForGroup)}
+                    </p>
+                  </div>
+
+                  <div style={{ background: 'var(--surface)', padding: '10px 14px', borderRadius: '8px', border: '1px solid var(--border)' }}>
+                    <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>Settled to You</span>
+                    <p style={{ fontSize: '16px', fontWeight: 800, color: '#16A34A', margin: '4px 0 0 0' }}>
+                      {formatCurrency(settledToMe)}
+                    </p>
+                  </div>
+                </div>
+              </Card>
+
+              {/* 2. "Who Paid Most" Bar Chart Card */}
+              <Card style={{ padding: '18px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px' }}>
+                  <BarChart3 size={18} color="var(--primary)" />
+                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: 'var(--text)' }}>
+                    Who Paid Most
+                  </h3>
+                </div>
+
+                {whoPaidList.length === 0 || whoPaidList.every(w => w.amount === 0) ? (
+                  <p style={{ fontSize: '13px', color: 'var(--text-muted)', textAlign: 'center', padding: '16px 0' }}>
+                    No payments in this period.
+                  </p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                    {whoPaidList.map((member, idx) => {
+                      const percentage = Math.round((member.amount / maxPaid) * 100);
+                      const isTopPayer = idx === 0 && member.amount > 0;
+                      return (
+                        <div key={member.id} style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '13px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <Avatar name={member.name} color={member.avatarColor} size={24} />
+                              <span style={{ fontWeight: isTopPayer ? 800 : 600, color: isTopPayer ? 'var(--primary)' : 'var(--text)' }}>
+                                {member.name} {member.isCurrentUser ? '(You)' : ''} {isTopPayer && '👑'}
+                              </span>
+                            </div>
+                            <span style={{ fontWeight: 700, color: 'var(--text)' }}>
+                              {formatCurrency(member.amount)}
+                            </span>
+                          </div>
+                          {/* Bar track */}
+                          <div style={{
+                            width: '100%',
+                            height: '10px',
+                            background: 'var(--surface2)',
+                            borderRadius: '999px',
+                            overflow: 'hidden',
+                          }}>
+                            <div style={{
+                              width: `${percentage}%`,
+                              height: '100%',
+                              background: isTopPayer
+                                ? 'linear-gradient(90deg, var(--primary) 0%, #10B981 100%)'
+                                : 'var(--primary-light)',
+                              borderRadius: '999px',
+                              transition: 'width 0.4s ease',
+                            }} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </Card>
+
+              {/* 3. Category Breakdown Donut Chart Card */}
+              <Card style={{ padding: '18px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px' }}>
+                  <PieChart size={18} color="var(--primary)" />
+                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: 'var(--text)' }}>
+                    Category Breakdown
+                  </h3>
+                </div>
+
+                {categoryList.length === 0 ? (
+                  <p style={{ fontSize: '13px', color: 'var(--text-muted)', textAlign: 'center', padding: '16px 0' }}>
+                    No expenses recorded in this period.
+                  </p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '20px' }}>
+                    {/* SVG Donut Chart */}
+                    <div style={{ position: 'relative', width: '160px', height: '160px' }}>
+                      <svg width="160" height="160" viewBox="0 0 40 40" style={{ transform: 'rotate(-90deg)' }}>
+                        <circle
+                          cx="20"
+                          cy="20"
+                          r="15.91549430918954"
+                          fill="transparent"
+                          stroke="var(--surface2)"
+                          strokeWidth="5"
+                        />
+                        {donutSlices.map(slice => (
+                          <circle
+                            key={slice.key}
+                            cx="20"
+                            cy="20"
+                            r="15.91549430918954"
+                            fill="transparent"
+                            stroke={slice.color}
+                            strokeWidth="5"
+                            strokeDasharray={slice.strokeDasharray}
+                            strokeDashoffset={slice.strokeDashoffset}
+                            style={{ transition: 'stroke-dasharray 0.5s ease' }}
+                          />
+                        ))}
+                      </svg>
+                      {/* Center Total in Donut */}
+                      <div style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        height: '100%',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        pointerEvents: 'none',
+                        textAlign: 'center',
+                        padding: '8px',
+                      }}>
+                        <span style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: 600 }}>Total</span>
+                        <span style={{ fontSize: '13px', fontWeight: 800, color: 'var(--text)', lineHeight: 1.2 }}>
+                          {formatCurrency(totalSpent)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Category Legend list */}
+                    <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {categoryList.map(item => (
+                        <div
+                          key={item.key}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            padding: '8px 12px',
+                            background: 'var(--surface2)',
+                            borderRadius: '8px',
+                            fontSize: '13px',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <span style={{
+                              width: '10px',
+                              height: '10px',
+                              borderRadius: '50%',
+                              background: item.color,
+                              flexShrink: 0,
+                            }} />
+                            <span style={{ fontSize: '15px' }}>{item.emoji}</span>
+                            <span style={{ fontWeight: 600, color: 'var(--text)' }}>{item.label}</span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                            <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600 }}>
+                              {item.percentage.toFixed(1)}%
+                            </span>
+                            <span style={{ fontWeight: 700, color: 'var(--text)' }}>
+                              {formatCurrency(item.amount)}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </Card>
+
+              {/* 4. Spending Over Time Line Chart Card */}
+              <Card style={{ padding: '18px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px' }}>
+                  <LineChart size={18} color="var(--primary)" />
+                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: 'var(--text)' }}>
+                    Spending Over Time
+                  </h3>
+                </div>
+
+                {(() => {
+                  if (filteredExpenses.length === 0) {
+                    return (
+                      <p style={{ fontSize: '13px', color: 'var(--text-muted)', textAlign: 'center', padding: '16px 0' }}>
+                        No expenses recorded in this period.
+                      </p>
+                    );
+                  }
+
+                  // Build time-series intervals
+                  const points = [];
+                  if (timePeriod === 'weekly') {
+                    // Monday to Sunday (7 days)
+                    const dayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+                    for (let i = 0; i < 7; i++) {
+                      const cur = new Date(startDate);
+                      cur.setDate(startDate.getDate() + i);
+                      const curStr = cur.toISOString().split('T')[0];
+                      const dayTotal = filteredExpenses.filter(exp => {
+                        const expStr = new Date(exp.date).toISOString().split('T')[0];
+                        return expStr === curStr;
+                      }).reduce((sum, exp) => sum + (exp.amount || 0), 0);
+                      points.push({ label: dayLabels[i], amount: dayTotal, dateStr: curStr });
+                    }
+                  } else if (timePeriod === 'monthly') {
+                    // Split month into 4 weeks/intervals
+                    const lastDay = endDate.getDate();
+                    const intervals = [
+                      { label: 'Day 1-7', start: 1, end: 7 },
+                      { label: 'Day 8-14', start: 8, end: 14 },
+                      { label: 'Day 15-21', start: 15, end: 21 },
+                      { label: `Day 22-${lastDay}`, start: 22, end: lastDay },
+                    ];
+                    intervals.forEach(inv => {
+                      const invTotal = filteredExpenses.filter(exp => {
+                        const expDateNum = new Date(exp.date).getDate();
+                        return expDateNum >= inv.start && expDateNum <= inv.end;
+                      }).reduce((sum, exp) => sum + (exp.amount || 0), 0);
+                      points.push({ label: inv.label, amount: invTotal });
+                    });
+                  } else {
+                    // Group by month over all expenses
+                    const monthMap = {};
+                    const sortedExps = [...filteredExpenses].sort((a, b) => new Date(a.date) - new Date(b.date));
+                    sortedExps.forEach(exp => {
+                      const mKey = format(new Date(exp.date), 'MMM yyyy');
+                      monthMap[mKey] = (monthMap[mKey] || 0) + (exp.amount || 0);
+                    });
+                    const keys = Object.keys(monthMap);
+                    if (keys.length <= 1) {
+                      // fallback to individual expense dates if only 1 month
+                      sortedExps.forEach(exp => {
+                        points.push({ label: format(new Date(exp.date), 'MMM d'), amount: exp.amount });
+                      });
+                    } else {
+                      keys.forEach(k => {
+                        points.push({ label: k, amount: monthMap[k] });
+                      });
+                    }
+                  }
+
+                  const maxAmount = Math.max(...points.map(p => p.amount), 1);
+                  const svgWidth = 320;
+                  const svgHeight = 150;
+                  const padLeft = 30;
+                  const padRight = 20;
+                  const padTop = 20;
+                  const padBottom = 30;
+                  const plotWidth = svgWidth - padLeft - padRight;
+                  const plotHeight = svgHeight - padTop - padBottom;
+
+                  const coords = points.map((p, i) => {
+                    const x = padLeft + (points.length > 1 ? (i / (points.length - 1)) * plotWidth : plotWidth / 2);
+                    const y = padTop + plotHeight - (p.amount / maxAmount) * plotHeight;
+                    return { ...p, x, y };
+                  });
+
+                  const linePath = coords.map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x} ${c.y}`).join(' ');
+                  const areaPath = coords.length > 0
+                    ? `${linePath} L ${coords[coords.length - 1].x} ${padTop + plotHeight} L ${coords[0].x} ${padTop + plotHeight} Z`
+                    : '';
+
+                  return (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                      <div style={{ width: '100%', overflowX: 'auto' }}>
+                        <svg
+                          viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+                          style={{ width: '100%', height: 'auto', minWidth: '280px', display: 'block' }}
+                        >
+                          <defs>
+                            <linearGradient id="spendingGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.3" />
+                              <stop offset="100%" stopColor="var(--primary)" stopOpacity="0.0" />
+                            </linearGradient>
+                          </defs>
+
+                          {/* Grid Lines */}
+                          {[0, 0.5, 1].map((pct, idx) => {
+                            const y = padTop + plotHeight * (1 - pct);
+                            return (
+                              <line
+                                key={idx}
+                                x1={padLeft}
+                                y1={y}
+                                x2={padLeft + plotWidth}
+                                y2={y}
+                                stroke="var(--border)"
+                                strokeDasharray="3 3"
+                                strokeWidth="1"
+                              />
+                            );
+                          })}
+
+                          {/* Area Fill */}
+                          {areaPath && (
+                            <path d={areaPath} fill="url(#spendingGrad)" />
+                          )}
+
+                          {/* Line */}
+                          {linePath && (
+                            <path
+                              d={linePath}
+                              fill="none"
+                              stroke="var(--primary)"
+                              strokeWidth="3"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          )}
+
+                          {/* Data points & Labels */}
+                          {coords.map((c, i) => (
+                            <g key={i}>
+                              <circle
+                                cx={c.x}
+                                cy={c.y}
+                                r="4.5"
+                                fill="#FFFFFF"
+                                stroke="var(--primary)"
+                                strokeWidth="2.5"
+                              />
+                              <text
+                                x={c.x}
+                                y={padTop + plotHeight + 18}
+                                textAnchor="middle"
+                                fontSize="10"
+                                fill="var(--text-muted)"
+                                fontWeight="600"
+                              >
+                                {c.label}
+                              </text>
+                            </g>
+                          ))}
+                        </svg>
+                      </div>
+
+                      {/* Values summary row */}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '4px' }}>
+                        {points.map((p, i) => (
+                          <div
+                            key={i}
+                            style={{
+                              flex: '1 1 70px',
+                              background: 'var(--surface2)',
+                              padding: '6px 10px',
+                              borderRadius: '6px',
+                              textAlign: 'center',
+                            }}
+                          >
+                            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', fontWeight: 600 }}>
+                              {p.label}
+                            </span>
+                            <span style={{ fontSize: '12px', fontWeight: 700, color: p.amount > 0 ? 'var(--text)' : 'var(--text-muted)' }}>
+                              {formatCurrency(p.amount)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </Card>
+
+              {/* 5. Settlement Speed Chart Card (Gamified) */}
+              <Card style={{ padding: '18px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <Zap size={18} color="#EA580C" />
+                    <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: 'var(--text)' }}>
+                      Settlement Speed & Streaks
+                    </h3>
+                  </div>
+                  <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>
+                    ⚡ Ranked by speed
+                  </span>
+                </div>
+
+                {(() => {
+                  if (settledBalances.length === 0) {
+                    return (
+                      <div style={{ textAlign: 'center', padding: '16px 8px' }}>
+                        <p style={{ fontSize: '13px', color: 'var(--text-muted)', margin: '0 0 8px 0' }}>
+                          No settled transactions yet.
+                        </p>
+                        <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: 0 }}>
+                          When members settle debts, their settlement speed & streaks will be tracked here!
+                        </p>
+                      </div>
+                    );
+                  }
+
+                  // Compute settlement speed stats per debtor
+                  const memberSpeedMap = {};
+                  members.forEach(m => {
+                    memberSpeedMap[m.id] = {
+                      sameDay: 0,
+                      within3Days: 0,
+                      within7Days: 0,
+                      over7Days: 0,
+                      totalSettled: 0,
+                      totalDays: 0,
+                    };
+                  });
+
+                  settledBalances.forEach(bal => {
+                    if (!bal.debtorId || !memberSpeedMap[bal.debtorId]) return;
+                    
+                    const settledTime = bal.settledAt?.toDate
+                      ? bal.settledAt.toDate().getTime()
+                      : bal.settledAt?.seconds
+                        ? bal.settledAt.seconds * 1000
+                        : new Date(bal.settledAt || Date.now()).getTime();
+
+                    const createdTime = bal.createdAt?.toDate
+                      ? bal.createdAt.toDate().getTime()
+                      : bal.createdAt?.seconds
+                        ? bal.createdAt.seconds * 1000
+                        : new Date(bal.createdAt || Date.now()).getTime();
+
+                    const diffDays = Math.max(0, (settledTime - createdTime) / (1000 * 60 * 60 * 24));
+                    const stats = memberSpeedMap[bal.debtorId];
+                    stats.totalSettled += 1;
+                    stats.totalDays += diffDays;
+
+                    if (diffDays <= 1) {
+                      stats.sameDay += 1;
+                    } else if (diffDays <= 3) {
+                      stats.within3Days += 1;
+                    } else if (diffDays <= 7) {
+                      stats.within7Days += 1;
+                    } else {
+                      stats.over7Days += 1;
+                    }
+                  });
+
+                  // Calculate score and badge for each member
+                  const rankedMembers = members
+                    .map(m => {
+                      const stats = memberSpeedMap[m.id];
+                      const avgDays = stats.totalSettled > 0 ? (stats.totalDays / stats.totalSettled) : 999;
+                      
+                      // Speed score 0 - 100 (weighted: sameDay=100pts, 3days=70pts, 7days=40pts, >7days=10pts)
+                      let score = 0;
+                      if (stats.totalSettled > 0) {
+                        const pts = (stats.sameDay * 100) + (stats.within3Days * 70) + (stats.within7Days * 40) + (stats.over7Days * 10);
+                        score = Math.round(pts / stats.totalSettled);
+                      }
+
+                      // Badge classification
+                      let badge = null;
+                      if (stats.totalSettled >= 1) {
+                        if (avgDays <= 1.5 || score >= 85) {
+                          badge = { label: '⚡ Lightning Fast', bg: '#FEF3C7', color: '#D97706', emoji: '⚡' };
+                        } else if (avgDays <= 3.5 || score >= 65) {
+                          badge = { label: '🚀 Swift Settler', bg: '#E0E7FF', color: '#4338CA', emoji: '🚀' };
+                        } else if (avgDays <= 7 || score >= 40) {
+                          badge = { label: '👍 Steady Payer', bg: '#DCFCE7', color: '#15803D', emoji: '👍' };
+                        } else {
+                          badge = { label: '🐢 Taking Time', bg: '#FEE2E2', color: '#B91C1C', emoji: '🐢' };
+                        }
+                      }
+
+                      return {
+                        id: m.id,
+                        name: m.name,
+                        avatarColor: m.avatarColor,
+                        isCurrentUser: m.id === currentUser?.uid,
+                        ...stats,
+                        avgDays: stats.totalSettled > 0 ? avgDays.toFixed(1) : null,
+                        score,
+                        badge,
+                      };
+                    })
+                    .filter(m => m.totalSettled > 0)
+                    .sort((a, b) => b.score - a.score || a.avgDays - b.avgDays);
+
+                  if (rankedMembers.length === 0) {
+                    return (
+                      <p style={{ fontSize: '13px', color: 'var(--text-muted)', textAlign: 'center', padding: '16px 0' }}>
+                        No member settlement data found.
+                      </p>
+                    );
+                  }
+
+                  return (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                      {/* Legend */}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10B981' }} />
+                          Same day (≤ 24h)
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#3B82F6' }} />
+                          ≤ 3 days
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#F59E0B' }} />
+                          4–7 days
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#EF4444' }} />
+                          &gt; 7 days
+                        </div>
+                      </div>
+
+                      {/* Member Speed List */}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                        {rankedMembers.map((m, idx) => {
+                          const sameDayPct = (m.sameDay / m.totalSettled) * 100;
+                          const within3Pct = (m.within3Days / m.totalSettled) * 100;
+                          const within7Pct = (m.within7Days / m.totalSettled) * 100;
+                          const over7Pct = (m.over7Days / m.totalSettled) * 100;
+
+                          return (
+                            <div key={m.id} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                              {/* Header row: Member, Badge, Avg Days */}
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                  <span style={{
+                                    fontSize: '12px',
+                                    fontWeight: 800,
+                                    width: '18px',
+                                    color: idx === 0 ? '#F59E0B' : 'var(--text-muted)',
+                                  }}>
+                                    #{idx + 1}
+                                  </span>
+                                  <Avatar name={m.name} color={m.avatarColor} size={24} />
+                                  <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text)' }}>
+                                    {m.name} {m.isCurrentUser ? '(You)' : ''}
+                                  </span>
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                  {m.badge && (
+                                    <span style={{
+                                      fontSize: '11px',
+                                      fontWeight: 700,
+                                      padding: '2px 8px',
+                                      borderRadius: '999px',
+                                      background: m.badge.bg,
+                                      color: m.badge.color,
+                                    }}>
+                                      {m.badge.label}
+                                    </span>
+                                  )}
+                                  <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>
+                                    avg ~{m.avgDays}d ({m.totalSettled})
+                                  </span>
+                                </div>
+                              </div>
+
+                              {/* Multi-segment Horizontal Bar */}
+                              <div style={{
+                                width: '100%',
+                                height: '10px',
+                                background: 'var(--surface2)',
+                                borderRadius: '999px',
+                                overflow: 'hidden',
+                                display: 'flex',
+                              }}>
+                                {sameDayPct > 0 && (
+                                  <div
+                                    title={`Same day: ${m.sameDay}`}
+                                    style={{ width: `${sameDayPct}%`, height: '100%', background: '#10B981' }}
+                                  />
+                                )}
+                                {within3Pct > 0 && (
+                                  <div
+                                    title={`Within 3 days: ${m.within3Days}`}
+                                    style={{ width: `${within3Pct}%`, height: '100%', background: '#3B82F6' }}
+                                  />
+                                )}
+                                {within7Pct > 0 && (
+                                  <div
+                                    title={`Within 7 days: ${m.within7Days}`}
+                                    style={{ width: `${within7Pct}%`, height: '100%', background: '#F59E0B' }}
+                                  />
+                                )}
+                                {over7Pct > 0 && (
+                                  <div
+                                    title={`Over 7 days: ${m.over7Days}`}
+                                    style={{ width: `${over7Pct}%`, height: '100%', background: '#EF4444' }}
+                                  />
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </Card>
+            </div>
+          );
+        })()}
 
         {/* Expenses tab */}
         {activeTab === 'expenses' && (

@@ -56,6 +56,13 @@ input, textarea, select { font-family: var(--font); }
   0%, 100% { opacity: 1; }
   50% { opacity: 0.5; }
 }
+@keyframes bellPulse {
+  0%, 100% { transform: rotate(0); }
+  20%, 60% { transform: rotate(10deg); }
+  40%, 80% { transform: rotate(-10deg); }
+}
+.bell-pulse { animation: bellPulse 0.8s ease-in-out infinite; }
+.bell-pulse-2s { animation: bellPulse 0.8s ease-in-out 2.5; }
 .fade-up { animation: fadeUp 0.3s ease both; }
 
 button.btn {

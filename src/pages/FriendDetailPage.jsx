@@ -4,12 +4,20 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getUserById } from '../services/userService';
 import { getUserExpenses, getUserBalances } from '../services/expenseService';
-import { recordSettlement } from '../services/settlementService';
+import {
+  recordSettlement,
+  createSettlementRequest,
+  getPendingSettlementRequestBetween,
+  requestBalanceSettlement,
+  sendBalanceReminder,
+  markBalanceAsPaid,
+} from '../services/settlementService';
 import { getRemainingBalanceAmount } from '../services/remainingBalanceService';
+import { notifySettleRequest } from '../services/notificationService';
 import { formatCurrency, EXPENSE_CATEGORIES } from '../utils/balanceCalculator';
-import { Card, Avatar, Button, Spinner, EmptyState, Modal, PageHeader, Input } from '../components/common/UI';
+import { Card, Avatar, Button, Spinner, EmptyState, Modal, PageHeader, Input, Badge } from '../components/common/UI';
 import { ExpenseLinks } from '../components/common/ExpenseLinks';
-import { format } from 'date-fns';
+import { format, isToday } from 'date-fns';
 import toast from 'react-hot-toast';
 
 
@@ -21,6 +29,7 @@ export const FriendDetailPage = () => {
   
   const [friend, setFriend] = useState(null);
   const [balance, setBalance] = useState(0);
+  const [balanceData, setBalanceData] = useState({});
   const [remainingBalance, setRemainingBalance] = useState(0);
   const [expenseLinks, setExpenseLinks] = useState([]);
   const [expenses, setExpenses] = useState([]);
@@ -28,44 +37,45 @@ export const FriendDetailPage = () => {
   const [settlingUp, setSettlingUp] = useState(false);
   const [showSettleModal, setShowSettleModal] = useState(searchParams.get('action') === 'settle');
   const [settleAmount, setSettleAmount] = useState('');
+  const [actionLoading, setActionLoading] = useState(false);
+
+  const load = async () => {
+    try {
+      // Fetch friend data
+      const friendData = await getUserById(friendId);
+      if (!friendData) {
+        toast.error('Friend not found');
+        navigate('/friends');
+        return;
+      }
+      setFriend(friendData);
+
+      // Fetch balance and remaining balance
+      const balances = await getUserBalances(currentUser.uid);
+      const bData = balances[friendId] || { amount: 0 };
+      setBalance(bData.amount || 0);
+      setBalanceData(bData);
+      setExpenseLinks(bData.expenseLinks || []);
+
+      const rbAmount = await getRemainingBalanceAmount(currentUser.uid, friendId);
+      setRemainingBalance(rbAmount);
+
+      // Fetch all expenses involving current user
+      const allExpenses = await getUserExpenses(currentUser.uid);
+      // Filter for expenses involving both current user and this friend
+      const sharedExpenses = allExpenses.filter(exp => 
+        exp.participantIds.includes(friendId)
+      ).sort((a, b) => new Date(b.date) - new Date(a.date));
+      setExpenses(sharedExpenses);
+    } catch (err) {
+      console.error('Error loading friend details:', err);
+      toast.error('Failed to load friend details');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const load = async () => {
-      try {
-        // Fetch friend data
-        const friendData = await getUserById(friendId);
-        if (!friendData) {
-          toast.error('Friend not found');
-          navigate('/friends');
-          return;
-        }
-        setFriend(friendData);
-
-        // Fetch balance and remaining balance
-        const balances = await getUserBalances(currentUser.uid);
-        const balanceData = balances[friendId] || { amount: 0 };
-        setBalance(balanceData.amount || 0);
-        setExpenseLinks(balanceData.expenseLinks || []);
-
-        
-        const rbAmount = await getRemainingBalanceAmount(currentUser.uid, friendId);
-        setRemainingBalance(rbAmount);
-
-        // Fetch all expenses involving current user
-        const allExpenses = await getUserExpenses(currentUser.uid);
-        // Filter for expenses involving both current user and this friend
-        const sharedExpenses = allExpenses.filter(exp => 
-          exp.participantIds.includes(friendId)
-        ).sort((a, b) => new Date(b.date) - new Date(a.date));
-        setExpenses(sharedExpenses);
-      } catch (err) {
-        console.error('Error loading friend details:', err);
-        toast.error('Failed to load friend details');
-      } finally {
-        setLoading(false);
-      }
-    };
-
     if (currentUser && friendId) {
       load();
     }
@@ -95,25 +105,102 @@ export const FriendDetailPage = () => {
       toast.success('Settlement recorded!');
       setShowSettleModal(false);
       setSettleAmount('');
-      
-      // Refresh balance, remaining balance and expenses
-      const balances = await getUserBalances(currentUser.uid);
-      const balanceData = balances[friendId] || { amount: 0 };
-      setBalance(balanceData.amount || 0);
-      
-      const rbAmount = await getRemainingBalanceAmount(currentUser.uid, friendId);
-      setRemainingBalance(rbAmount);
-      
-      const allExpenses = await getUserExpenses(currentUser.uid);
-      const sharedExpenses = allExpenses.filter(exp => 
-        exp.participantIds.includes(friendId)
-      ).sort((a, b) => new Date(b.date) - new Date(a.date));
-      setExpenses(sharedExpenses);
+      await load();
     } catch (err) {
       console.error('Error settling up:', err);
       toast.error('Failed to settle up');
     } finally {
       setSettlingUp(false);
+    }
+  };
+
+  const handleDebtorSettleRequest = async () => {
+    if (!balanceData.balanceDocId) {
+      toast.error('Balance record not found');
+      return;
+    }
+    setActionLoading(true);
+    try {
+      await requestBalanceSettlement({
+        balanceId: balanceData.balanceDocId,
+        debtorUid: currentUser.uid,
+        creditorUid: friendId,
+        amount: Math.abs(balance),
+        debtorName: currentUser.displayName || 'Someone',
+      });
+      toast.success('Settle request sent to creditor!');
+      await load();
+    } catch (err) {
+      console.error('Error sending settle request:', err);
+      toast.error('Failed to send settle request');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleCreditorRemind = async () => {
+    if (!balanceData.balanceDocId) {
+      toast.error('Balance record not found');
+      return;
+    }
+
+    // Daily throttle check (resets at local midnight)
+    if (balanceData.lastRemindedAt) {
+      try {
+        const lastDate = balanceData.lastRemindedAt.toDate
+          ? balanceData.lastRemindedAt.toDate()
+          : new Date(balanceData.lastRemindedAt);
+        if (isToday(lastDate)) {
+          toast('Reminder already sent today. You can send another reminder tomorrow.', { icon: '⏳' });
+          return;
+        }
+      } catch (e) {
+        console.error('Error checking reminder date:', e);
+      }
+    }
+
+    setActionLoading(true);
+    try {
+      await sendBalanceReminder({
+        balanceId: balanceData.balanceDocId,
+        creditorUid: currentUser.uid,
+        debtorUid: friendId,
+        amount: Math.abs(balance),
+        creditorName: currentUser.displayName || 'Someone',
+        debtorName: friend?.name || 'Friend',
+      });
+      toast.success('Reminder sent');
+      await load();
+    } catch (err) {
+      console.error('Error sending reminder:', err);
+      toast.error('Failed to send reminder');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleCreditorMarkAsPaid = async () => {
+    if (!balanceData.balanceDocId) {
+      toast.error('Balance record not found');
+      return;
+    }
+    setActionLoading(true);
+    try {
+      await markBalanceAsPaid({
+        balanceId: balanceData.balanceDocId,
+        debtorId: friendId,
+        creditorId: currentUser.uid,
+        amount: Math.abs(balance),
+        creditorName: currentUser.displayName || 'Someone',
+        debtorName: friend?.name || 'Friend',
+      });
+      toast.success('Payment confirmed & balance marked as paid!');
+      await load();
+    } catch (err) {
+      console.error('Error marking as paid:', err);
+      toast.error('Failed to mark as paid');
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -138,6 +225,22 @@ export const FriendDetailPage = () => {
 
   const owesMe = balance > 0;
   const settled = Math.abs(balance) < 0.01;
+  const isPending = balanceData.settleRequestStatus === 'pending';
+
+  // Check throttle (resets at midnight) for remind button
+  let reminderDisabled = false;
+  if (balanceData.lastRemindedAt) {
+    try {
+      const lastDate = balanceData.lastRemindedAt.toDate
+        ? balanceData.lastRemindedAt.toDate()
+        : new Date(balanceData.lastRemindedAt);
+      if (isToday(lastDate)) {
+        reminderDisabled = true;
+      }
+    } catch (e) {
+      console.error('Error checking reminder date:', e);
+    }
+  }
 
   return (
     <div style={{ paddingBottom: '100px' }}>
@@ -148,7 +251,10 @@ export const FriendDetailPage = () => {
 
       <div style={{ padding: '16px' }}>
         {/* Friend Header */}
-        <Card style={{ padding: '24px', textAlign: 'center', marginBottom: '20px' }}>
+        <Card
+          id={`balance-${balanceData.balanceDocId || friendId}`}
+          style={{ padding: '24px', textAlign: 'center', marginBottom: '20px' }}
+        >
           <Avatar name={friend.name} color={friend.avatarColor} size={80} />
           <h2 style={{ fontSize: '22px', fontWeight: 800, marginTop: '16px', marginBottom: '4px' }}>
             {friend.name}
@@ -174,9 +280,14 @@ export const FriendDetailPage = () => {
               borderRadius: '12px',
               marginBottom: '16px'
             }}>
-              <p style={{ color: owesMe ? 'var(--primary)' : 'var(--danger)', fontSize: '12px', marginBottom: '4px' }}>
-                {owesMe ? 'OWES YOU' : 'YOU OWE'}
-              </p>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', marginBottom: '4px' }}>
+                <p style={{ color: owesMe ? 'var(--primary)' : 'var(--danger)', fontSize: '12px', margin: 0 }}>
+                  {owesMe ? 'OWES YOU' : 'YOU OWE'}
+                </p>
+                {isPending && (
+                  <Badge color="#EA580C" bg="#FFF7ED">Pending</Badge>
+                )}
+              </div>
               <p style={{ 
                 color: owesMe ? 'var(--primary)' : 'var(--danger)', 
                 fontSize: '28px', 
@@ -205,21 +316,88 @@ export const FriendDetailPage = () => {
             </div>
           )}
 
-
-          {/* Settle Up Button */}
+          {/* RED: Debtor (You owe) Settle Request */}
           {!settled && !owesMe && (
-            <Button 
-              onClick={() => {
-                setSettleAmount(formatCurrency(Math.abs(balance)).replace(/[^\d.]/g, ''));
-                setShowSettleModal(true);
-              }}
-              variant="danger"
-              fullWidth
-              style={{ marginBottom: '12px' }}
-            >
-              Settle Up
-            </Button>
+            <div style={{ marginBottom: '12px' }}>
+              <Button 
+                onClick={handleDebtorSettleRequest}
+                loading={actionLoading}
+                disabled={isPending}
+                fullWidth
+                style={{
+                  background: isPending ? '#94A3B8' : '#EA580C',
+                  color: '#FFFFFF',
+                  borderRadius: '6px',
+                  padding: '12px',
+                  border: 'none',
+                  fontWeight: 700,
+                }}
+              >
+                {isPending ? '⏳ Settle Request Pending' : 'Settle Request'}
+              </Button>
+            </div>
           )}
+
+          {/* GREEN: Creditor (Owed to me) Remind / Settle Up / Mark as Paid */}
+          {!settled && owesMe && (
+            <div style={{ marginBottom: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {isPending ? (
+                <Button
+                  onClick={handleCreditorMarkAsPaid}
+                  loading={actionLoading}
+                  fullWidth
+                  style={{
+                    background: '#16A34A',
+                    color: '#FFFFFF',
+                    borderRadius: '6px',
+                    padding: '12px',
+                    border: 'none',
+                    fontWeight: 700,
+                  }}
+                >
+                  Mark as Paid
+                </Button>
+              ) : (
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <Button
+                    onClick={handleCreditorRemind}
+                    disabled={reminderDisabled}
+                    loading={actionLoading}
+                    style={{
+                      flex: 1,
+                      background: reminderDisabled ? '#94A3B8' : '#2563EB',
+                      color: '#FFFFFF',
+                      borderRadius: '6px',
+                      padding: '12px',
+                      border: 'none',
+                      fontWeight: 700,
+                      opacity: reminderDisabled ? 0.7 : 1,
+                    }}
+                  >
+                    Remind
+                  </Button>
+                  <Button
+                    onClick={() => {
+                      setSettleAmount(formatCurrency(Math.abs(balance)).replace(/[^\d.]/g, ''));
+                      setShowSettleModal(true);
+                    }}
+                    style={{
+                      flex: 1,
+                      background: 'var(--primary)',
+                      color: '#FFFFFF',
+                      borderRadius: '6px',
+                      padding: '12px',
+                      border: 'none',
+                      fontWeight: 700,
+                    }}
+                  >
+                    Settle Up
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+
           <Button 
             onClick={() => navigate(`/expenses/new?friendId=${friendId}`)}
             variant="ghost"

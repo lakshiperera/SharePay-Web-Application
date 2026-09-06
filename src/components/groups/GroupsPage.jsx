@@ -10,15 +10,16 @@ import { CATEGORIES, colorFromCategory, formatCurrency } from '../../utils/balan
 import { Card, Button, Input, Modal, EmptyState, Spinner, PageHeader } from '../common/UI';
 import { UserSearch } from '../common/UserSearch';
 import { InviteLinkModal } from './InviteLinkModal';
-import { Plus } from 'lucide-react';
+import { Plus, BarChart3 } from 'lucide-react';
 import { collection, getDocs, query, where } from 'firebase/firestore';
 import { db } from '../../services/firebase';
 
 export const GroupsPage = () => {
   const navigate = useNavigate();
-  const { currentUser, userProfile } = useAuth();
+  const { currentUser } = useAuth();
   const isMobile = useIsMobile();
   const [groups, setGroups] = useState([]);
+  const [groupTotals, setGroupTotals] = useState({});
   const [weeklyTotals, setWeeklyTotals] = useState({});
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
@@ -42,38 +43,71 @@ export const GroupsPage = () => {
     return weekStart;
   };
 
-  const calculateWeeklyTotals = async (groupList) => {
+  const calculateGroupTotals = async (groupList) => {
     const startDate = getWeekStartDate();
-    const result = {};
+    const weeklyResult = {};
+    const totalResult = {};
+
     await Promise.all(groupList.map(async (group) => {
-      const expQuery = query(
-        collection(db, 'expenses'),
-        where('groupId', '==', group.id),
-        where('isDeleted', '==', false)
-      );
-      const snap = await getDocs(expQuery);
-      const total = snap.docs.reduce((sum, docSnap) => {
-        const exp = docSnap.data();
-        const expenseDate = new Date(exp.date);
-        expenseDate.setHours(0, 0, 0, 0);
-        return expenseDate >= startDate ? sum + (exp.amount || 0) : sum;
-      }, 0);
-      result[group.id] = total;
+      try {
+        const expQuery = query(
+          collection(db, 'expenses'),
+          where('groupId', '==', group.id),
+          where('isDeleted', '==', false)
+        );
+        const snap = await getDocs(expQuery);
+        let weekly = 0;
+        let total = 0;
+
+        snap.docs.forEach((docSnap) => {
+          const exp = docSnap.data();
+          const amt = Number(exp.amount) || 0;
+          total += amt;
+          const expenseDate = new Date(exp.date);
+          expenseDate.setHours(0, 0, 0, 0);
+          if (expenseDate >= startDate) {
+            weekly += amt;
+          }
+        });
+
+        weeklyResult[group.id] = weekly;
+        totalResult[group.id] = total;
+      } catch (err) {
+        console.error('Error fetching group expenses for totals:', err);
+        weeklyResult[group.id] = 0;
+        totalResult[group.id] = group.totalExpenses || 0;
+      }
     }));
-    setWeeklyTotals(result);
+
+    setWeeklyTotals(weeklyResult);
+    setGroupTotals(totalResult);
+    return totalResult;
   };
 
   const loadGroups = async () => {
     try {
       const gs = await getUserGroups(currentUser.uid);
-      setGroups(gs);
-      await calculateWeeklyTotals(gs);
+      const totals = await calculateGroupTotals(gs);
+      const sorted = [...gs].sort((a, b) => {
+        const totalA = totals[a.id] ?? a.totalExpenses ?? 0;
+        const totalB = totals[b.id] ?? b.totalExpenses ?? 0;
+        return totalB - totalA;
+      });
+      setGroups(sorted);
+    } catch (err) {
+      console.error('Error loading groups:', err);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => { if (currentUser) loadGroups(); }, [currentUser]);
+
+  const sortedGroups = [...groups].sort((a, b) => {
+    const totalA = groupTotals[a.id] ?? a.totalExpenses ?? 0;
+    const totalB = groupTotals[b.id] ?? b.totalExpenses ?? 0;
+    return totalB - totalA;
+  });
 
   const addMember = (u) => {
     setMembers(prev => [...prev, u]);
@@ -132,13 +166,13 @@ export const GroupsPage = () => {
           <div style={{ display: 'flex', justifyContent: 'center', padding: '60px' }}>
             <Spinner size={32} color="var(--primary)" />
           </div>
-        ) : groups.length === 0 ? (
+        ) : sortedGroups.length === 0 ? (
           <EmptyState emoji="👥" title="No groups yet"
             subtitle="Create a group to split bills with friends"
             action={<Button onClick={() => setShowCreate(true)}><Plus size={16} /> Create Group</Button>} />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {groups.map(g => {
+            {sortedGroups.map(g => {
               const catInfo = CATEGORIES.find(c => c.value === g.type) || CATEGORIES.find(c => c.value === 'other');
               return (
                 <Card key={g.id} onClick={() => navigate(`/groups/${g.id}`)} style={{ padding: 'var(--space-lg)', borderLeft: `3px solid ${catInfo.color}` }}>
@@ -156,6 +190,35 @@ export const GroupsPage = () => {
                         {g.memberIds.length} members · Weekly {formatCurrency(weeklyTotals[g.id] || 0)}
                       </p>
                     </div>
+                    <button
+                      type="button"
+                      title="Group Summary"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigate(`/groups/${g.id}?tab=summary`);
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: '36px',
+                        height: '36px',
+                        borderRadius: '8px',
+                        border: 'none',
+                        background: 'var(--surface2)',
+                        color: 'var(--primary)',
+                        cursor: 'pointer',
+                        transition: 'all 0.2s ease',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = 'var(--primary-light)';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = 'var(--surface2)';
+                      }}
+                    >
+                      <BarChart3 size={18} />
+                    </button>
                     <span style={{ color: 'var(--text-muted)', fontSize: '20px' }}>›</span>
                   </div>
                 </Card>

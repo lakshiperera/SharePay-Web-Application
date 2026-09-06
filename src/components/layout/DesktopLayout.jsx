@@ -3,6 +3,7 @@ import React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { logOut } from '../../services/authService';
 import { EmailVerificationBanner } from '../common/EmailVerificationBanner';
+import { NotificationBell } from '../common/NotificationBell';
 import {
   Home, Users, UserCheck, Activity, User, Settings, LogOut,
 } from 'lucide-react';
@@ -108,8 +109,10 @@ export const DesktopLayout = ({ children }) => {
           })}
         </nav>
 
-        {/* BOTTOM SECTION: SETTINGS & SIGN OUT */}
+        {/* BOTTOM SECTION: NOTIFICATIONS, SETTINGS & SIGN OUT */}
         <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '4px', borderTop: '1px solid var(--border)', paddingTop: '12px' }}>
+          <NotificationBell />
+
           <button
             onClick={() => navigate('/settings')}
             style={{

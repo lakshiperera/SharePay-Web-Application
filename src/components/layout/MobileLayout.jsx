@@ -2,6 +2,7 @@
 import React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { EmailVerificationBanner } from '../common/EmailVerificationBanner';
+import { NotificationBell } from '../common/NotificationBell';
 import {
   Home, Users, UserCheck, Activity, Plus, Settings,
 } from 'lucide-react';
@@ -53,23 +54,26 @@ export const MobileLayout = ({ children }) => {
           style={{ height: '28px', width: 'auto', objectFit: 'contain', cursor: 'pointer' }}
           onClick={() => navigate('/dashboard')}
         />
-        <button
-          onClick={() => navigate('/settings')}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '8px',
-            borderRadius: '50%',
-            color: isActive('/settings') ? 'var(--primary)' : 'var(--text-muted)',
-            background: isActive('/settings') ? 'var(--primary-light)' : 'transparent',
-            border: 'none',
-            cursor: 'pointer',
-          }}
-          title="Settings"
-        >
-          <Settings size={20} />
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+          <NotificationBell isMobile size={20} />
+          <button
+            onClick={() => navigate('/settings')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '8px',
+              borderRadius: '50%',
+              color: isActive('/settings') ? 'var(--primary)' : 'var(--text-muted)',
+              background: isActive('/settings') ? 'var(--primary-light)' : 'transparent',
+              border: 'none',
+              cursor: 'pointer',
+            }}
+            title="Settings"
+          >
+            <Settings size={20} />
+          </button>
+        </div>
       </div>
 
       {/* PAGE CONTENT */}
