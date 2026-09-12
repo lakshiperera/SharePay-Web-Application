@@ -247,7 +247,24 @@ export const deleteExpense = async (expenseId, groupId, amount) => {
 };
 
 // ─── Edit Expense ─────────────────────────────────────────────────────────────
-export const editExpense = async (expenseId, updatedData, editorUid, editorName) => {
+export const editExpense = async (expenseIdOrPayload, updatedDataArg, editorUidArg, editorNameArg) => {
+  let expenseId;
+  let updatedData;
+  let editorUid;
+  let editorName;
+
+  if (typeof expenseIdOrPayload === 'object' && expenseIdOrPayload !== null) {
+    expenseId = expenseIdOrPayload.expenseId || expenseIdOrPayload.id;
+    updatedData = expenseIdOrPayload;
+    editorUid = expenseIdOrPayload.currentUserUid || expenseIdOrPayload.editorUid || expenseIdOrPayload.createdBy;
+    editorName = expenseIdOrPayload.editorName || expenseIdOrPayload.userName || 'User';
+  } else {
+    expenseId = expenseIdOrPayload;
+    updatedData = updatedDataArg || {};
+    editorUid = editorUidArg;
+    editorName = editorNameArg || 'User';
+  }
+
   const batch = writeBatch(db);
   const expenseRef = doc(db, 'expenses', expenseId);
   const expenseSnap = await getDoc(expenseRef);
@@ -255,71 +272,104 @@ export const editExpense = async (expenseId, updatedData, editorUid, editorName)
   if (!expenseSnap.exists()) throw new Error('Expense not found');
   
   const expense = expenseSnap.data();
-  const oldAmount = expense.amount;
-  const amountChanged = updatedData.amount && updatedData.amount !== oldAmount;
-  
+  const oldAmount = parseFloat(expense.amount) || 0;
+  const newAmount = updatedData.amount !== undefined ? parseFloat(updatedData.amount) : oldAmount;
+  const amountChanged = Math.abs(newAmount - oldAmount) > 0.001;
+
+  // Track edited fields for history
+  const changedFields = [];
+  if (updatedData.description && updatedData.description.trim() !== expense.description) {
+    changedFields.push('Description');
+  }
+  if (amountChanged) {
+    changedFields.push(`Amount (${oldAmount.toFixed(2)} → ${newAmount.toFixed(2)})`);
+  }
+  if (updatedData.category && updatedData.category !== expense.category) {
+    changedFields.push('Category');
+  }
+  if (updatedData.splitType && updatedData.splitType !== expense.splitType) {
+    changedFields.push('Split method');
+  }
+  if (updatedData.paidBy && updatedData.paidBy !== expense.paidBy) {
+    changedFields.push('Paid by');
+  }
+  if (updatedData.date && updatedData.date !== expense.date) {
+    changedFields.push('Date');
+  }
+  if (updatedData.notes !== undefined && updatedData.notes !== expense.notes) {
+    changedFields.push('Notes');
+  }
+
   // Extract UIDs from participants if they're objects
   const newParticipantUids = updatedData.participants ? 
     updatedData.participants.map(p => typeof p === 'string' ? p : p.uid).sort() :
     null;
+  const oldParticipantUids = (expense.participantIds || []).slice().sort();
   const participantsChanged = newParticipantUids && 
-    JSON.stringify(newParticipantUids) !== JSON.stringify([...expense.participantIds].sort());
-  
+    JSON.stringify(newParticipantUids) !== JSON.stringify(oldParticipantUids);
+
+  if (participantsChanged) {
+    changedFields.push('Participants');
+  }
+
   // Recalculate splits if needed
   let newSplits = expense.splits;
-  if (amountChanged || participantsChanged) {
-    const participants = updatedData.participants || expense.participantIds.map(uid => ({ uid }));
-    const splitType = updatedData.splitType || expense.splitType;
-    const amount = updatedData.amount || expense.amount;
-    newSplits = calculateSplits(amount, splitType, 
+  if (amountChanged || participantsChanged || updatedData.splitType || updatedData.participants) {
+    const participants = updatedData.participants || (expense.participantIds || []).map(uid => ({ uid }));
+    const splitType = updatedData.splitType || expense.splitType || SPLIT_TYPES.EQUAL;
+    newSplits = calculateSplits(newAmount, splitType, 
       participants.map(p => typeof p === 'string' ? { uid: p } : p)
     );
   }
-  
+
   // Build edit history entry
   const editEntry = {
     editedBy: editorName,
-    editedByUid: editorUid,
+    editedByUid: editorUid || null,
     editedAt: Timestamp.now(),
+    fields: changedFields.length > 0 ? changedFields : ['Details updated'],
   };
-  
+
+  const newPaidBy = updatedData.paidBy || expense.paidBy;
+
   // Update expense document
   batch.update(expenseRef, {
-    ...(updatedData.description && { description: updatedData.description }),
-    ...(amountChanged && { amount: updatedData.amount }),
+    ...(updatedData.description && { description: updatedData.description.trim() }),
+    ...(amountChanged && { amount: newAmount }),
     ...(updatedData.category && { category: updatedData.category }),
     ...(updatedData.splitType && { splitType: updatedData.splitType }),
+    ...(updatedData.paidBy && { paidBy: newPaidBy }),
+    ...(updatedData.date && { date: updatedData.date }),
+    ...(updatedData.notes !== undefined && { notes: updatedData.notes }),
     ...(participantsChanged && { participantIds: newParticipantUids }),
-    ...(amountChanged || participantsChanged) && { splits: newSplits },
+    splits: newSplits,
     editHistory: [...(expense.editHistory || []), editEntry],
     updatedAt: serverTimestamp(),
   });
-  
-  // If participants or amounts changed, recalculate balances
-  if (amountChanged || participantsChanged) {
+
+  // If participants, splits, amounts or payer changed, recalculate balances
+  if (amountChanged || participantsChanged || updatedData.splitType || updatedData.paidBy) {
     // Delete old balance entries for this expense
     const oldBalQ = query(collection(db, 'balances'), where('expenseId', '==', expenseId));
     const oldBalSnap = await getDocs(oldBalQ);
     oldBalSnap.docs.forEach(d => batch.delete(d.ref));
     
     // Create new balance entries
-    const paidBy = expense.paidBy;
-    const newParticipants = updatedData.participants ? 
+    const finalParticipants = updatedData.participants ? 
       updatedData.participants.map(p => typeof p === 'string' ? { uid: p } : p) :
-      expense.participantIds.map(uid => ({ uid }));
-    const newAmount = updatedData.amount || expense.amount;
+      (expense.participantIds || []).map(uid => ({ uid }));
     
-    newParticipants.forEach(p => {
-      if (p.uid === paidBy) return;
+    finalParticipants.forEach(p => {
+      if (p.uid === newPaidBy) return;
       const owed = newSplits[p.uid] || 0;
       if (owed > 0.01) {
         const ledgerRef = doc(collection(db, 'balances'));
         batch.set(ledgerRef, {
           debtorId: p.uid,
-          creditorId: paidBy,
-          amount: owed,
+          creditorId: newPaidBy,
+          amount: parseFloat(owed.toFixed(2)),
           expenseId: expenseId,
-          groupId: expense.groupId,
+          groupId: expense.groupId || null,
           isSettled: false,
           autoSettled: false,
           createdAt: serverTimestamp(),

@@ -11,7 +11,7 @@ import { EditExpenseModal } from './EditExpenseModal';
 import { format } from 'date-fns';
 import { collection, doc, getDocs, query, where, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../services/firebase';
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, Pencil } from 'lucide-react';
 
 export const ExpenseDetail = () => {
   const { expenseId } = useParams();
@@ -147,6 +147,9 @@ export const ExpenseDetail = () => {
   const paidByName = payer?.name || 'Someone';
 
   const isCurrentUserPayer = currentUser?.uid === expense.paidBy;
+  const isExpenseCreator = currentUser?.uid && (
+    expense.createdBy ? currentUser.uid === expense.createdBy : currentUser.uid === expense.paidBy
+  );
   const unsettledList = balancesList.filter(b => !b.isSettled);
   // Show Settle All button in expense ui ONLY if currentUser.uid === expense.paidBy AND at least one related balance has isSettled == false
   const canSettleAll = isCurrentUserPayer && unsettledList.length > 0;
@@ -163,7 +166,32 @@ export const ExpenseDetail = () => {
                 <CheckCircle2 size={15} /> Settle All
               </Button>
             )}
-            <Button variant="outline" size="sm" onClick={() => setIsEditOpen(true)}>Edit</Button>
+            {isExpenseCreator && (
+              <button
+                onClick={() => setIsEditOpen(true)}
+                style={{
+                  background: '#000000',
+                  color: '#FFFFFF',
+                  border: 'none',
+                  borderRadius: '8px',
+                  padding: '8px 14px',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  fontFamily: 'var(--font)',
+                  boxShadow: '0 2px 8px rgba(0,0,0,0.25)',
+                  transition: 'all 0.15s ease',
+                }}
+                onMouseEnter={e => { e.currentTarget.style.opacity = '0.85'; }}
+                onMouseLeave={e => { e.currentTarget.style.opacity = '1'; }}
+              >
+                <Pencil size={13} color="#FFFFFF" />
+                <span>Edit</span>
+              </button>
+            )}
           </div>
         }
       />
@@ -310,13 +338,56 @@ export const ExpenseDetail = () => {
 
         {expense.editHistory && expense.editHistory.length > 0 && (
           <Card style={{ padding: '16px' }}>
-            <p style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '12px' }}>EDIT HISTORY</p>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {expense.editHistory.map((edit, idx) => (
-                <p key={idx} style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                  Edited by <strong>{edit.editedBy}</strong> on {edit.editedAt ? format(edit.editedAt.toDate(), 'MMM d, yyyy') : 'unknown'}
-                </p>
-              ))}
+            <p style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '12px', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+              EDIT HISTORY
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {expense.editHistory.map((edit, idx) => {
+                let dateStr = 'Recently';
+                try {
+                  if (edit.editedAt?.toDate) {
+                    dateStr = format(edit.editedAt.toDate(), 'MMM d, yyyy · h:mm a');
+                  } else if (edit.editedAt) {
+                    dateStr = format(new Date(edit.editedAt), 'MMM d, yyyy · h:mm a');
+                  }
+                } catch {
+                  dateStr = 'Recently';
+                }
+
+                return (
+                  <div
+                    key={idx}
+                    style={{
+                      padding: '10px 12px',
+                      background: 'var(--surface2, #f5f5f7)',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border, #eee)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '4px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px' }}>
+                      <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text)' }}>
+                        {edit.editedBy || 'User'}
+                      </span>
+                      <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        {dateStr}
+                      </span>
+                    </div>
+                    {edit.fields && edit.fields.length > 0 && (
+                      <p style={{ fontSize: '12px', color: 'var(--text-secondary, #555)', margin: 0 }}>
+                        Edited: <strong>{edit.fields.join(', ')}</strong>
+                      </p>
+                    )}
+                    {edit.summary && (
+                      <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: 0 }}>
+                        {edit.summary}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </Card>
         )}
