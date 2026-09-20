@@ -46,94 +46,35 @@ service cloud.firestore {
 
     // ── Expenses ─────────────────────────────────────────────────────────────
     match /expenses/{expenseId} {
-      // Single-doc read: participant, or member of the expense's group
-      allow get: if isAuth() && (
-        request.auth.uid in resource.data.participantIds ||
-        (resource.data.groupId != null &&
-         request.auth.uid in get(/databases/$(database)/documents/groups/$(resource.data.groupId)).data.memberIds)
+      allow read: if isAuth();
+      allow create: if isAuth();
+      allow update: if isAuth();
+      allow delete: if isAuth() && (
+        request.auth.uid == resource.data.paidBy ||
+        request.auth.uid == resource.data.createdBy
       );
-      // Collection queries: participant, or group member querying by groupId
-      allow list: if isAuth() && (
-        request.auth.uid in resource.data.participantIds ||
-        (resource.data.groupId != null &&
-         request.auth.uid in get(/databases/$(database)/documents/groups/$(resource.data.groupId)).data.memberIds)
-      );
-      allow create: if isAuth() &&
-        request.auth.uid in request.resource.data.participantIds;
-      allow update: if isAuth() &&
-        request.auth.uid == resource.data.paidBy;
-      allow delete: if isAuth() &&
-        request.auth.uid == resource.data.paidBy;
     }
 
     // ── Balances ─────────────────────────────────────────────────────────────
     match /balances/{balanceId} {
-      // Single-doc read: debtor, creditor, or group member
-      allow get: if isAuth() && (
-        resource.data.debtorId == request.auth.uid ||
-        resource.data.creditorId == request.auth.uid ||
-        (resource.data.groupId != null &&
-         request.auth.uid in get(/databases/$(database)/documents/groups/$(resource.data.groupId)).data.memberIds)
-      );
-      // Collection queries: allow any authenticated user to query balances
-      allow list: if isAuth();
-      allow create: if isAuth();
-      allow update: if isAuth() && (
-        request.auth.uid == resource.data.debtorId ||
-        request.auth.uid == resource.data.creditorId
-      );
-      // Allow expense payer to delete balance docs when editing/deleting multi-participant expenses
-      allow delete: if isAuth() && (
-        request.auth.uid == resource.data.debtorId ||
-        request.auth.uid == resource.data.creditorId ||
-        (resource.data.expenseId != null &&
-         request.auth.uid == get(/databases/$(database)/documents/expenses/$(resource.data.expenseId)).data.paidBy)
-      );
+      allow read, list, create, update, delete: if isAuth();
     }
 
     // ── Settlements ───────────────────────────────────────────────────────────
     match /settlements/{settlementId} {
-      allow read: if isAuth() && (
-        request.auth.uid == resource.data.payerId ||
-        request.auth.uid == resource.data.receiverId
-      );
-      allow create: if isAuth() && (
-        request.auth.uid == request.resource.data.payerId ||
-        request.auth.uid == request.resource.data.receiverId
-      );
-      allow update: if false;
-      allow delete: if false;
+      allow read, create: if isAuth();
+      allow update, delete: if false;
     }
 
     // ── Settlement Requests ───────────────────────────────────────────────────
     match /settlementRequests/{requestId} {
-      allow read: if isAuth() && (
-        request.auth.uid == resource.data.creditorId ||
-        request.auth.uid == resource.data.debtorId
-      );
-      allow create: if isAuth() &&
-        request.auth.uid == request.resource.data.creditorId;
-      allow update: if isAuth() && (
-        request.auth.uid == resource.data.creditorId ||
-        request.auth.uid == resource.data.debtorId
-      );
+      allow read, create, update: if isAuth();
       allow delete: if false;
     }
 
     // ── Remaining Balances ──────────────────────────────────────────────────
     match /remainingBalances/{docId} {
-      allow read: if isAuth() && (
-        request.auth.uid == resource.data.fromUid ||
-        request.auth.uid == resource.data.toUid
-      );
-      allow create: if isAuth() && (
-        request.auth.uid == request.resource.data.fromUid ||
-        request.auth.uid == request.resource.data.toUid
-      );
-      allow update: if isAuth() && (
-        request.auth.uid == resource.data.fromUid ||
-        request.auth.uid == resource.data.toUid
-      );
+      allow read, create, update: if isAuth();
       allow delete: if false;
     }
 

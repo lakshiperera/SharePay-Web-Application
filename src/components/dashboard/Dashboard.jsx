@@ -122,7 +122,7 @@ export const Dashboard = () => {
         getUserExpenses(currentUser.uid),
       ]);
       setBalances(bals);
-      setExpenses(exps.slice(0, 10));
+      setExpenses(exps.slice(0, 3));
       // Fetch user details for balance display
       const uids = Object.keys(bals);
       const users = await Promise.all(uids.map(u => getUserById(u)));
@@ -447,7 +447,7 @@ export const Dashboard = () => {
         getUserExpenses(currentUser.uid),
       ]);
       setBalances(bals);
-      setExpenses(exps.slice(0, 10));
+      setExpenses(exps.slice(0, 3));
       
       // Refresh remaining balances and partial payment info
       const rbMap = {};
@@ -643,7 +643,7 @@ export const Dashboard = () => {
                           )}
                           {daysLate > 0 && !owesMe && (
                             <p style={{ fontSize: '12px', color: 'var(--danger)', marginTop: '2px' }}>
-                              You are late {daysLate} day{daysLate !== 1 ? 's' : ''}
+                              {daysLate} day{daysLate !== 1 ? 's' : ''} ago
                             </p>
                           )}
                         </div>
@@ -881,7 +881,7 @@ export const Dashboard = () => {
                           )}
                           {daysLate > 0 && !owesMe && (
                             <p style={{ fontSize: '12px', color: 'var(--danger)', marginTop: '2px' }}>
-                              You are late {daysLate} day{daysLate !== 1 ? 's' : ''}
+                              {daysLate} days ago {daysLate !== 1 ? 's' : ''}
                             </p>
                           )}
                           {remainingBalances[uid] && Math.abs(remainingBalances[uid]) > 0.01 && (

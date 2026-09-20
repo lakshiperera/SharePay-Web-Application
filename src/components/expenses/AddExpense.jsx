@@ -3,11 +3,14 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../context/AuthContext';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import { addExpense, SPLIT_TYPES } from '../../services/expenseService';
 import { getUserGroups } from '../../services/groupService';
 import { CATEGORIES } from '../../utils/balanceCalculator';
 import { Avatar, PageHeader, Spinner } from '../common/UI';
 import { UserSearch } from '../common/UserSearch';
+import { collection, getDocs, query, where } from 'firebase/firestore';
+import { db } from '../../services/firebase';
 
 // ─── Utilities ────────────────────────────────────────────────────────────────
 const todayStr = () => new Date().toISOString().slice(0, 10);
@@ -74,13 +77,25 @@ const BottomSheet = ({ open, onClose, title, children, maxHeight = '85vh' }) => 
 };
 
 // ─── Removable member chip (avatar + name + × only) ──────────────────────────
-const MemberChip = ({ participant, onRemove, isMe }) => (
+const MemberChip = ({ participant, onRemove, isMe, assignedAmount }) => (
   <div style={{
     display: 'inline-flex', alignItems: 'center', gap: '6px',
-    padding: '4px 8px 4px 4px', borderRadius: '20px',
+    padding: '4px 10px 4px 6px', borderRadius: '20px',
     background: '#f5f5f7', border: '1px solid #e8e8e8',
     fontSize: '13px', fontWeight: 600, color: '#222',
   }}>
+    {assignedAmount && (
+      <span style={{
+        fontSize: '11px',
+        fontWeight: 700,
+        color: '#6C63FF',
+        background: '#6C63FF14',
+        padding: '2px 6px',
+        borderRadius: '8px',
+      }}>
+        {assignedAmount}
+      </span>
+    )}
     <Avatar name={participant.name} color={participant.color} size={22} />
     <span>{isMe ? 'You' : participant.name}</span>
     {!isMe && onRemove && (
@@ -100,6 +115,7 @@ const MemberChip = ({ participant, onRemove, isMe }) => (
 export const AddExpense = () => {
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const isMobile = useIsMobile();
   const { currentUser, userProfile, currencySymbol, formatCurrency } = useAuth();
 
   const [loading, setLoading] = useState(false);
@@ -114,17 +130,47 @@ export const AddExpense = () => {
   const [participants, setParticipants] = useState([]);
   const [groups, setGroups] = useState([]);
   const [selectedGroup, setSelectedGroup] = useState(params.get('groupId') || '');
+  const friendIdParam = params.get('friendId');
 
   const [sheetCategory, setSheetCategory] = useState(false);
   const [sheetGroup, setSheetGroup] = useState(false);
   const [sheetSplit, setSheetSplit] = useState(false);
 
   useEffect(() => {
+    if (currentUser?.uid && !paidBy) {
+      setPaidBy(currentUser.uid);
+    }
+  }, [currentUser, paidBy]);
+
+  useEffect(() => {
     if (!currentUser) return;
-    getUserGroups(currentUser.uid).then(setGroups);
+    getUserGroups(currentUser.uid).then(async (userGroups) => {
+      try {
+        const groupsWithTotals = await Promise.all(userGroups.map(async (g) => {
+          if (typeof g.totalExpenses === 'number' && g.totalExpenses > 0) {
+            return g;
+          }
+          const expQuery = query(
+            collection(db, 'expenses'),
+            where('groupId', '==', g.id),
+            where('isDeleted', '==', false)
+          );
+          const snap = await getDocs(expQuery);
+          const total = snap.docs.reduce((sum, d) => sum + (parseFloat(d.data().amount) || 0), 0);
+          return { ...g, totalExpenses: total };
+        }));
+        groupsWithTotals.sort((a, b) => (b.totalExpenses || 0) - (a.totalExpenses || 0));
+        setGroups(groupsWithTotals);
+      } catch (err) {
+        userGroups.sort((a, b) => (b.totalExpenses || 0) - (a.totalExpenses || 0));
+        setGroups(userGroups);
+      }
+    });
   }, [currentUser]);
 
   useEffect(() => {
+    if (!currentUser) return;
+
     if (selectedGroup) {
       const group = groups.find(g => g.id === selectedGroup);
       if (group) {
@@ -136,6 +182,34 @@ export const AddExpense = () => {
           });
         });
       }
+    } else if (friendIdParam) {
+      import('../../services/userService').then(({ getUserById }) => {
+        getUserById(friendIdParam).then(friend => {
+          if (friend) {
+            setParticipants([
+              {
+                uid: currentUser.uid,
+                name: userProfile?.name || 'You',
+                color: userProfile?.avatarColor,
+                amount: '', percentage: '',
+              },
+              {
+                uid: friend.id,
+                name: friend.name,
+                color: friend.avatarColor,
+                amount: '', percentage: '',
+              }
+            ]);
+          } else {
+            setParticipants([{
+              uid: currentUser.uid,
+              name: userProfile?.name || 'You',
+              color: userProfile?.avatarColor,
+              amount: '', percentage: '',
+            }]);
+          }
+        });
+      });
     } else {
       setParticipants([{
         uid: currentUser.uid,
@@ -145,7 +219,7 @@ export const AddExpense = () => {
       }]);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedGroup, groups]);
+  }, [selectedGroup, groups, friendIdParam, currentUser, userProfile]);
 
   const addParticipant = (user) => {
     if (participants.find(p => p.uid === user.id)) { toast('Already added'); return; }
@@ -196,6 +270,22 @@ export const AddExpense = () => {
     }
   };
 
+  const getAssignedAmountStr = (p) => {
+    if (!totalAmt || totalAmt <= 0) return null;
+    if (splitType === SPLIT_TYPES.EQUAL) {
+      return formatCurrency(equalShare);
+    }
+    if (splitType === SPLIT_TYPES.EXACT) {
+      const amt = parseFloat(p.amount) || 0;
+      return amt > 0 ? formatCurrency(amt) : null;
+    }
+    if (splitType === SPLIT_TYPES.PERCENTAGE) {
+      const pct = parseFloat(p.percentage) || 0;
+      return pct > 0 ? formatCurrency((totalAmt * pct) / 100) : null;
+    }
+    return null;
+  };
+
   const suggestCategory = (desc) => {
     const d = desc.toLowerCase();
     if (/uber|taxi|grab|bus|train|fuel|petrol|ola/.test(d)) return 'transport';
@@ -229,14 +319,14 @@ export const AddExpense = () => {
   const handleSubmit = async () => {
     if (!description.trim()) return toast.error('Enter a description');
     if (!totalAmt || totalAmt <= 0) return toast.error('Enter a valid amount');
-    if (participants.length < 2) return toast.error('Add at least one other person');
+    if (participants.length < 2) return toast.error('Add at least one other person to split with (tap "With")');
     if (!validateSplit()) return;
     setLoading(true);
     try {
       await addExpense({
         description: description.trim(),
         amount: totalAmt,
-        paidBy,
+        paidBy: paidBy || currentUser.uid,
         splitType,
         participants,
         groupId: selectedGroup || null,
@@ -249,7 +339,7 @@ export const AddExpense = () => {
       toast.success('Expense added!');
       navigate(selectedGroup ? `/groups/${selectedGroup}` : '/dashboard');
     } catch (err) {
-      toast.error('Failed to add expense');
+      toast.error('Failed to add expense: ' + (err.message || 'Unknown error'));
       console.error(err);
     } finally {
       setLoading(false);
@@ -284,10 +374,76 @@ export const AddExpense = () => {
 
       <div style={{ flex: 1, padding: '16px 14px 120px', display: 'flex', flexDirection: 'column' }}>
 
-        {/* ── CARD 1: Category icon + Description + Amount ── */}
+        {/* ── 1. WITH WHOM ── */}
+        <div style={card}>
+          <div style={{ padding: '16px' }}>
+            <span style={fieldLabel12}>With whom</span>
+
+            {/* Existing Groups List or No Group */}
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              overflowX: 'auto',
+              flexWrap: 'nowrap',
+              marginBottom: '12px',
+              paddingBottom: '4px',
+              scrollbarWidth: 'none',
+              msOverflowStyle: 'none',
+            }}>
+              <button
+                type="button"
+                onClick={() => setSelectedGroup('')}
+                style={{
+                  padding: '7px 16px', borderRadius: '20px', fontSize: '13px', fontWeight: 600,
+                  border: `2px solid ${!selectedGroup ? '#6C63FF' : '#ddd'}`,
+                  background: !selectedGroup ? '#6C63FF12' : '#fafafa',
+                  color: !selectedGroup ? '#6C63FF' : '#888',
+                  cursor: 'pointer', fontFamily: 'var(--font)',
+                  whiteSpace: 'nowrap', flexShrink: 0,
+                }}
+              >
+                No group
+              </button>
+              {groups.map(g => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => setSelectedGroup(g.id)}
+                  style={{
+                    padding: '7px 16px', borderRadius: '20px', fontSize: '13px', fontWeight: 600,
+                    border: `2px solid ${selectedGroup === g.id ? '#6C63FF' : '#ddd'}`,
+                    background: selectedGroup === g.id ? '#6C63FF12' : '#fafafa',
+                    color: selectedGroup === g.id ? '#6C63FF' : '#333',
+                    cursor: 'pointer', fontFamily: 'var(--font)',
+                    whiteSpace: 'nowrap', flexShrink: 0,
+                  }}
+                >
+                  {g.name}
+                </button>
+              ))}
+            </div>
+
+            {/* "No group" reveals search input */}
+            {!selectedGroup && (
+              <div style={{ marginTop: '4px' }}>
+                <UserSearch
+                  label=""
+                  placeholder="Search by name, email or phone"
+                  selectedUsers={[]}
+                  excludeIds={participants.map(p => p.uid)}
+                  disabledRemoveIds={[currentUser?.uid]}
+                  onSelectUser={addParticipant}
+                  onRemoveUser={removeParticipant}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* ── 2. DESCRIPTION & AMOUNT ── */}
         <div style={card}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '16px' }}>
-            {/* Category: bordered square emoji button — clearly tappable */}
             <button
               onClick={() => setSheetCategory(true)}
               title="Tap to change category"
@@ -303,14 +459,12 @@ export const AddExpense = () => {
               }}
             >
               {currentCat?.emoji || '📦'}
-              {/* tiny pencil badge */}
-             
             </button>
 
             <input
               autoFocus
               type="text"
-              placeholder="What was it for?"
+              placeholder="What's this expense for?"
               value={description}
               onChange={e => handleDescChange(e.target.value)}
               style={{
@@ -343,57 +497,207 @@ export const AddExpense = () => {
           </div>
         </div>
 
-        {/* ── CARD 2: With (group / members) ── */}
+        {/* ── 3. PAID BY & SPLIT METHOD (1 LINE) ── */}
         <div style={card}>
-          <button style={{ ...rowTap, padding: '14px 16px', gap: '10px' }} onClick={() => setSheetGroup(true)}>
-            <span style={{ fontSize: '18px', flexShrink: 0 }}>👥</span>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: '11px', fontWeight: 700, color: '#999', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '2px' }}>With</div>
-              <div style={{ fontSize: '14px', fontWeight: 600, color: '#111' }}>
-                {selectedGroupObj
-                  ? selectedGroupObj.name
-                  : participants.length > 1
-                    ? `${participants.length} people`
-                    : 'No one yet — tap to add'}
-              </div>
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '8px',
+            flexWrap: 'wrap',
+            padding: '16px 16px 12px',
+            fontSize: '15px',
+            color: '#555',
+            fontWeight: 600,
+          }}>
+            <span>Paid by</span>
+            <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+              <select
+                value={paidBy}
+                onChange={e => setPaidBy(e.target.value)}
+                style={{
+                  padding: '6px 28px 6px 12px',
+                  borderRadius: '20px',
+                  border: '1.5px solid #6C63FF',
+                  background: '#6C63FF10',
+                  color: '#6C63FF',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  fontFamily: 'var(--font)',
+                  outline: 'none',
+                  cursor: 'pointer',
+                  appearance: 'none',
+                  WebkitAppearance: 'none',
+                  MozAppearance: 'none',
+                }}
+              >
+                {participants.map(p => (
+                  <option key={p.uid} value={p.uid} style={{ color: '#111', background: '#fff' }}>
+                    {p.uid === currentUser?.uid ? 'You' : p.name}
+                  </option>
+                ))}
+              </select>
+              <span style={{
+                position: 'absolute', right: '10px', pointerEvents: 'none',
+                fontSize: '10px', color: '#6C63FF', fontWeight: 800,
+              }}>▼</span>
             </div>
-            <span style={{ color: '#bbb', fontSize: '18px', fontWeight: 300 }}>›</span>
-          </button>
 
-          {/* Removable member chips inline — for BOTH group and non-group */}
+            <span>and split</span>
+
+            <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+              <select
+                value={splitType}
+                onChange={e => setSplitType(e.target.value)}
+                style={{
+                  padding: '6px 28px 6px 12px',
+                  borderRadius: '20px',
+                  border: '1.5px solid #6C63FF',
+                  background: '#6C63FF10',
+                  color: '#6C63FF',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  fontFamily: 'var(--font)',
+                  outline: 'none',
+                  cursor: 'pointer',
+                  appearance: 'none',
+                  WebkitAppearance: 'none',
+                  MozAppearance: 'none',
+                }}
+              >
+                <option value={SPLIT_TYPES.EQUAL} style={{ color: '#111', background: '#fff' }}>equally</option>
+                <option value={SPLIT_TYPES.EXACT} style={{ color: '#111', background: '#fff' }}>exact amounts</option>
+                <option value={SPLIT_TYPES.PERCENTAGE} style={{ color: '#111', background: '#fff' }}>percentages</option>
+              </select>
+              <span style={{
+                position: 'absolute', right: '10px', pointerEvents: 'none',
+                fontSize: '10px', color: '#6C63FF', fontWeight: 800,
+              }}>▼</span>
+            </div>
+          </div>
+
+          {/* Member chips below the paid by and split method line in 1 line */}
           {participants.length > 0 && (
-            <div style={{ padding: '0 16px 14px', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              overflowX: 'auto',
+              flexWrap: 'nowrap',
+              padding: '0 16px 16px',
+              scrollbarWidth: 'none',
+              msOverflowStyle: 'none',
+            }}>
               {participants.map(p => (
                 <MemberChip
                   key={p.uid}
                   participant={p}
-                  isMe={p.uid === currentUser.uid}
-                  // group members are removable too from the main card (except current user)
-                  onRemove={removeParticipant}
+                  isMe={p.uid === currentUser?.uid}
+                  assignedAmount={splitType === SPLIT_TYPES.EQUAL ? getAssignedAmountStr(p) : null}
+                  onRemove={!selectedGroup && p.uid !== currentUser?.uid ? removeParticipant : null}
                 />
               ))}
             </div>
           )}
-        </div>
 
-        {/* ── CARD 3: Split summary row ── */}
-        <div style={card}>
-          <button style={{ ...rowTap, padding: '14px 16px', gap: '10px' }} onClick={() => setSheetSplit(true)}>
-            <span style={{ fontSize: '18px', flexShrink: 0 }}>💸</span>
-            <div style={{ flex: 1 }}>
-              <div style={{ fontSize: '11px', fontWeight: 700, color: '#999', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '2px' }}>Split</div>
-              <div style={{ fontSize: '14px', fontWeight: 600, color: '#111' }}>
-                Paid by{' '}
-                <span style={{ color: '#6C63FF', fontWeight: 700 }}>{displayPaidBy}</span>
-                {' '}and split{' '}
-                <span style={{ color: '#6C63FF', fontWeight: 700 }}>{splitLabel(splitType)}</span>
+          {/* If exact or percentage, reveal per person input UI */}
+          {splitType !== SPLIT_TYPES.EQUAL && (
+            <div style={{ padding: '0 16px 16px', borderTop: '1px solid #f0f0f0', paddingTop: '14px' }}>
+              <span style={fieldLabel12}>Per person</span>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {participants.map(p => (
+                  <div key={p.uid} style={{
+                    display: 'flex', alignItems: 'center', gap: '10px',
+                    padding: '10px 12px', borderRadius: '12px',
+                    background: '#f7f7f9', border: '1px solid #eee',
+                  }}>
+                    {getAssignedAmountStr(p) && (
+                      <span style={{
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        color: '#6C63FF',
+                        background: '#6C63FF14',
+                        padding: '3px 8px',
+                        borderRadius: '8px',
+                        whiteSpace: 'nowrap',
+                      }}>
+                        {getAssignedAmountStr(p)}
+                      </span>
+                    )}
+                    <Avatar name={p.name} color={p.color} size={32} />
+                    <span style={{ flex: 1, fontSize: '14px', fontWeight: 600, color: '#222' }}>
+                      {p.uid === currentUser?.uid ? 'You' : p.name}
+                    </span>
+                    {splitType === SPLIT_TYPES.EXACT && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <span style={{ fontSize: '13px', color: '#aaa' }}>{currencySymbol}</span>
+                        <input
+                          type="number" inputMode="decimal" placeholder="0.00"
+                          value={p.amount}
+                          onChange={e => updateParticipant(p.uid, 'amount', e.target.value)}
+                          style={{
+                            width: '88px', padding: '7px 10px', textAlign: 'right',
+                            background: '#fff', border: '1.5px solid #ddd',
+                            borderRadius: '8px', color: '#111', fontSize: '15px',
+                            fontFamily: 'var(--font)', outline: 'none',
+                          }}
+                        />
+                      </div>
+                    )}
+                    {splitType === SPLIT_TYPES.PERCENTAGE && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <input
+                          type="number" inputMode="decimal" placeholder="0"
+                          value={p.percentage}
+                          onChange={e => updateParticipant(p.uid, 'percentage', e.target.value)}
+                          style={{
+                            width: '64px', padding: '7px 10px', textAlign: 'right',
+                            background: '#fff', border: '1.5px solid #ddd',
+                            borderRadius: '8px', color: '#111', fontSize: '15px',
+                            fontFamily: 'var(--font)', outline: 'none',
+                          }}
+                        />
+                        <span style={{ fontSize: '13px', color: '#aaa' }}>%</span>
+                        {totalAmt > 0 && p.percentage && (
+                          <span style={{ fontSize: '12px', color: '#6C63FF', minWidth: '52px', textAlign: 'right', fontWeight: 600 }}>
+                            {formatCurrency((totalAmt * parseFloat(p.percentage || 0)) / 100)}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
+
+              {/* Balance meter */}
+              {totalAmt > 0 && (
+                <div style={{
+                  display: 'flex', alignItems: 'center', gap: '10px',
+                  padding: '10px 12px', borderRadius: '10px', marginTop: '10px',
+                  background: splitOk ? '#2ECC7114' : '#FF4D4F14',
+                  border: `1px solid ${splitOk ? '#2ECC71' : '#FF4D4F'}`,
+                }}>
+                  <span style={{ fontSize: '13px', fontWeight: 600, flex: 1, color: splitOk ? '#2ECC71' : '#FF4D4F' }}>
+                    {splitType === SPLIT_TYPES.EXACT
+                      ? (splitOk ? '✓ Splits balance!' : `Remaining: ${formatCurrency(Math.abs(exactRemaining))} ${exactRemaining > 0 ? 'unallocated' : 'over'}`)
+                      : (splitOk ? '✓ 100% allocated!' : `Remaining: ${Math.abs(pctRemaining).toFixed(1)}% ${pctRemaining > 0 ? 'unallocated' : 'over'}`)}
+                  </span>
+                  {!splitOk && participants.length > 1 && (
+                    <button type="button" onClick={fillRemainder} style={{
+                      fontSize: '12px', fontWeight: 700, color: '#6C63FF',
+                      background: '#6C63FF15', border: 'none', borderRadius: '8px',
+                      padding: '4px 10px', cursor: 'pointer', fontFamily: 'var(--font)',
+                    }}>
+                      Auto-fill last
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
-            <span style={{ color: '#bbb', fontSize: '18px', fontWeight: 300 }}>›</span>
-          </button>
+          )}
         </div>
 
-        {/* ── CARD 4: Date ── */}
+        {/* ── 4. DATE ── */}
         <div style={card}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '14px 16px' }}>
             <span style={{ fontSize: '18px', flexShrink: 0 }}>📅</span>
@@ -403,6 +707,7 @@ export const AddExpense = () => {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                   <span style={{ fontSize: '14px', fontWeight: 600, color: '#111' }}>{fmtDateDisplay(date)}</span>
                   <button
+                    type="button"
                     onClick={() => setShowDatePicker(true)}
                     style={{
                       background: 'none', border: 'none', cursor: 'pointer',
@@ -429,50 +734,56 @@ export const AddExpense = () => {
           </div>
         </div>
 
-        
       </div>
 
       {/* ── Sticky submit — gradient blue-purple ── */}
       <div style={{
-        position: 'fixed', bottom: 0, left: 0, right: 0,
+        position: 'fixed', bottom: 0,
+        left: isMobile ? 0 : 'var(--sidebar-width)',
+        right: 0,
         padding: '10px 14px 28px',
         background: 'linear-gradient(180deg, transparent 0%, #f7f8fa 30%)',
         pointerEvents: 'none',
+        display: 'flex',
+        justifyContent: 'center',
+        zIndex: 50,
       }}>
-        <button
-          onClick={handleSubmit}
-          disabled={loading || !canSubmit}
-          style={{
-            width: '100%', height: '54px', pointerEvents: 'all',
-            background: canSubmit && !loading
-              ? 'linear-gradient(135deg, #6C63FF 0%, #3B82F6 50%, #8B5CF6 100%)'
-              : '#e8e8ec',
-            color: canSubmit && !loading ? '#fff' : '#bbb',
-            border: 'none',
-            borderRadius: '14px',
-            fontSize: '16px', fontWeight: 700, fontFamily: 'var(--font)',
-            cursor: loading || !canSubmit ? 'not-allowed' : 'pointer',
-            boxShadow: canSubmit && !loading
-              ? '0 6px 24px rgba(108,99,255,0.35)'
-              : 'none',
-            transition: 'all 0.2s ease',
-            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px',
-            letterSpacing: '0.01em',
-          }}
-        >
-          {loading
-            ? <><Spinner size={18} color="#fff" /><span>Adding…</span></>
-            : <>
-                <span style={{
-                  width: 26, height: 26, borderRadius: '6px',
-                  background: 'rgba(255,255,255,0.25)',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: '18px', fontWeight: 900, lineHeight: 1,
-                }}>+</span>
-                <span>Add Expense</span>
-              </>
-          }
-        </button>
+        <div style={{ width: '100%', maxWidth: 'var(--content-max-width)', pointerEvents: 'all' }}>
+          <button
+            onClick={handleSubmit}
+            disabled={loading}
+            style={{
+              width: '100%', height: '54px',
+              background: canSubmit && !loading
+                ? 'linear-gradient(135deg, #6C63FF 0%, #3B82F6 50%, #8B5CF6 100%)'
+                : 'linear-gradient(135deg, #A5B4FC 0%, #93C5FD 50%, #C4B5FD 100%)',
+              color: '#fff',
+              border: 'none',
+              borderRadius: '14px',
+              fontSize: '16px', fontWeight: 700, fontFamily: 'var(--font)',
+              cursor: loading ? 'not-allowed' : 'pointer',
+              boxShadow: canSubmit && !loading
+                ? '0 6px 24px rgba(108,99,255,0.35)'
+                : '0 4px 14px rgba(108,99,255,0.2)',
+              transition: 'all 0.2s ease',
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px',
+              letterSpacing: '0.01em',
+            }}
+          >
+            {loading
+              ? <><Spinner size={18} color="#fff" /><span>Adding…</span></>
+              : <>
+                  <span style={{
+                    width: 26, height: 26, borderRadius: '6px',
+                    background: 'rgba(255,255,255,0.25)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    fontSize: '18px', fontWeight: 900, lineHeight: 1,
+                  }}>+</span>
+                  <span>Add Expense</span>
+                </>
+            }
+          </button>
+        </div>
       </div>
 
       {/* ══════════════════════════════════════════════
@@ -503,273 +814,6 @@ export const AddExpense = () => {
             );
           })}
         </div>
-      </BottomSheet>
-
-      {/* ══════════════════════════════════════════════
-          SHEET — Group / Members
-      ══════════════════════════════════════════════ */}
-      <BottomSheet open={sheetGroup} onClose={() => setSheetGroup(false)} title="Split with" maxHeight="90vh">
-        {/* Group selector pills */}
-        {groups.length > 0 && (
-          <div style={{ marginBottom: '20px' }}>
-            <span style={fieldLabel12}>Your groups</span>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-              <button
-                onClick={() => setSelectedGroup('')}
-                style={{
-                  padding: '7px 16px', borderRadius: '20px', fontSize: '13px', fontWeight: 600,
-                  border: `2px solid ${!selectedGroup ? '#6C63FF' : '#ddd'}`,
-                  background: !selectedGroup ? '#6C63FF12' : '#fafafa',
-                  color: !selectedGroup ? '#6C63FF' : '#888',
-                  cursor: 'pointer', fontFamily: 'var(--font)',
-                }}
-              >
-                No group
-              </button>
-              {groups.map(g => (
-                <button
-                  key={g.id}
-                  onClick={() => setSelectedGroup(g.id)}
-                  style={{
-                    padding: '7px 16px', borderRadius: '20px', fontSize: '13px', fontWeight: 600,
-                    border: `2px solid ${selectedGroup === g.id ? '#6C63FF' : '#ddd'}`,
-                    background: selectedGroup === g.id ? '#6C63FF12' : '#fafafa',
-                    color: selectedGroup === g.id ? '#6C63FF' : '#333',
-                    cursor: 'pointer', fontFamily: 'var(--font)',
-                  }}
-                >
-                  {g.name}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Members section */}
-        <span style={fieldLabel12}>
-          {selectedGroup ? 'Group members' : 'People'}
-        </span>
-
-        {/* Current participant chips — removable for both modes */}
-        {participants.length > 0 && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '14px' }}>
-            {participants.map(p => (
-              <MemberChip
-                key={p.uid}
-                participant={p}
-                isMe={p.uid === currentUser.uid}
-                onRemove={!selectedGroup ? removeParticipant : null}
-              />
-            ))}
-          </div>
-        )}
-
-        {/* Search — only when no group */}
-        {!selectedGroup && (
-          <UserSearch
-            label=""
-            placeholder="Search by name, email or phone"
-            selectedUsers={[]}          /* chips rendered above; pass empty so UserSearch doesn't duplicate */
-            excludeIds={participants.map(p => p.uid)}
-            disabledRemoveIds={[currentUser.uid]}
-            onSelectUser={addParticipant}
-            onRemoveUser={removeParticipant}
-          />
-        )}
-
-        {selectedGroup && (
-          <p style={{ fontSize: '12px', color: '#999', marginTop: '4px' }}>
-            All group members are included. Switch to "No group" to pick individually.
-          </p>
-        )}
-
-        <button
-          onClick={() => setSheetGroup(false)}
-          style={{
-            marginTop: '20px', width: '100%', height: '48px', borderRadius: '14px',
-            background: 'linear-gradient(135deg,#6C63FF,#3B82F6)',
-            color: '#fff', border: 'none', fontSize: '15px', fontWeight: 700,
-            cursor: 'pointer', fontFamily: 'var(--font)',
-          }}
-        >
-          Done
-        </button>
-      </BottomSheet>
-
-      {/* ══════════════════════════════════════════════
-          SHEET — Paid by & Split method
-      ══════════════════════════════════════════════ */}
-      <BottomSheet open={sheetSplit} onClose={() => setSheetSplit(false)} title="Paid by & Split" maxHeight="92vh">
-
-        {/* ── Paid By — outlined pill buttons ── */}
-        <div style={{ marginBottom: '22px' }}>
-          <span style={fieldLabel12}>Paid by</span>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-            {participants.map(p => {
-              const active = paidBy === p.uid;
-              return (
-                <button key={p.uid} onClick={() => setPaidBy(p.uid)} style={{
-                  display: 'inline-flex', alignItems: 'center', gap: '7px',
-                  padding: '8px 16px 8px 8px', borderRadius: '24px',
-                  border: `2px solid ${active ? '#6C63FF' : '#ddd'}`,
-                  background: active ? '#6C63FF10' : '#fafafa',
-                  color: active ? '#6C63FF' : '#333',
-                  cursor: 'pointer', fontFamily: 'var(--font)',
-                  fontSize: '13px', fontWeight: 700,
-                  boxShadow: active ? '0 2px 10px rgba(108,99,255,0.18)' : 'none',
-                  transition: 'all 0.15s',
-                }}>
-                  <Avatar name={p.name} color={p.color} size={22} />
-                  {p.uid === currentUser.uid ? 'You' : p.name}
-                  {active && <span style={{ fontSize: '12px', marginLeft: '2px' }}>✓</span>}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* ── Split method — outlined choice boxes ── */}
-        <div style={{ marginBottom: '20px' }}>
-          <span style={fieldLabel12}>Split method</span>
-          <div style={{ display: 'flex', gap: '10px' }}>
-            {[
-              { v: SPLIT_TYPES.EQUAL,      emoji: '⚖️', label: 'Equally' },
-              { v: SPLIT_TYPES.EXACT,      emoji: '💰', label: 'Exact' },
-              { v: SPLIT_TYPES.PERCENTAGE, emoji: '%',  label: 'Percent' },
-            ].map(({ v, emoji, label }) => {
-              const active = splitType === v;
-              return (
-                <button key={v} onClick={() => setSplitType(v)} style={{
-                  flex: 1, padding: '14px 6px', borderRadius: '14px',
-                  border: `2px solid ${active ? '#6C63FF' : '#ddd'}`,
-                  background: active ? '#6C63FF10' : '#fafafa',
-                  display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px',
-                  cursor: 'pointer', fontFamily: 'var(--font)', transition: 'all 0.15s',
-                }}>
-                  <span style={{ fontSize: '22px', lineHeight: 1 }}>{emoji}</span>
-                  <span style={{
-                    fontSize: '12px', fontWeight: 700,
-                    color: active ? '#6C63FF' : '#888',
-                  }}>{label}</span>
-                  {active && (
-                    <span style={{
-                      fontSize: '10px', fontWeight: 700,
-                      background: '#6C63FF', color: '#fff',
-                      borderRadius: '6px', padding: '1px 6px', marginTop: '2px',
-                    }}>Selected</span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* ── Per-person inputs for Exact / Percentage ── */}
-        {splitType !== SPLIT_TYPES.EQUAL && (
-          <div style={{ marginBottom: '16px' }}>
-            <span style={fieldLabel12}>Per person</span>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {participants.map(p => (
-                <div key={p.uid} style={{
-                  display: 'flex', alignItems: 'center', gap: '10px',
-                  padding: '10px 12px', borderRadius: '12px',
-                  background: '#f7f7f9', border: '1px solid #eee',
-                }}>
-                  <Avatar name={p.name} color={p.color} size={32} />
-                  <span style={{ flex: 1, fontSize: '14px', fontWeight: 600, color: '#222' }}>
-                    {p.uid === currentUser.uid ? 'You' : p.name}
-                  </span>
-                  {splitType === SPLIT_TYPES.EXACT && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      <span style={{ fontSize: '13px', color: '#aaa' }}>{currencySymbol}</span>
-                      <input
-                        type="number" inputMode="decimal" placeholder="0.00"
-                        value={p.amount}
-                        onChange={e => updateParticipant(p.uid, 'amount', e.target.value)}
-                        style={{
-                          width: '88px', padding: '7px 10px', textAlign: 'right',
-                          background: '#fff', border: '1.5px solid #ddd',
-                          borderRadius: '8px', color: '#111', fontSize: '15px',
-                          fontFamily: 'var(--font)', outline: 'none',
-                        }}
-                      />
-                    </div>
-                  )}
-                  {splitType === SPLIT_TYPES.PERCENTAGE && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <input
-                        type="number" inputMode="decimal" placeholder="0"
-                        value={p.percentage}
-                        onChange={e => updateParticipant(p.uid, 'percentage', e.target.value)}
-                        style={{
-                          width: '64px', padding: '7px 10px', textAlign: 'right',
-                          background: '#fff', border: '1.5px solid #ddd',
-                          borderRadius: '8px', color: '#111', fontSize: '15px',
-                          fontFamily: 'var(--font)', outline: 'none',
-                        }}
-                      />
-                      <span style={{ fontSize: '13px', color: '#aaa' }}>%</span>
-                      {totalAmt > 0 && p.percentage && (
-                        <span style={{ fontSize: '12px', color: '#6C63FF', minWidth: '52px', textAlign: 'right', fontWeight: 600 }}>
-                          {formatCurrency((totalAmt * parseFloat(p.percentage || 0)) / 100)}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            {/* Balance meter */}
-            {totalAmt > 0 && (
-              <div style={{
-                display: 'flex', alignItems: 'center', gap: '10px',
-                padding: '10px 12px', borderRadius: '10px', marginTop: '10px',
-                background: splitOk ? '#2ECC7114' : '#FF4D4F14',
-                border: `1px solid ${splitOk ? '#2ECC71' : '#FF4D4F'}`,
-              }}>
-                <span style={{ fontSize: '13px', fontWeight: 600, flex: 1, color: splitOk ? '#2ECC71' : '#FF4D4F' }}>
-                  {splitType === SPLIT_TYPES.EXACT
-                    ? (splitOk ? '✓ Splits balance!' : `Remaining: ${formatCurrency(Math.abs(exactRemaining))} ${exactRemaining > 0 ? 'unallocated' : 'over'}`)
-                    : (splitOk ? '✓ 100% allocated!' : `Remaining: ${Math.abs(pctRemaining).toFixed(1)}% ${pctRemaining > 0 ? 'unallocated' : 'over'}`)}
-                </span>
-                {!splitOk && participants.length > 1 && (
-                  <button onClick={fillRemainder} style={{
-                    fontSize: '12px', fontWeight: 700, color: '#6C63FF',
-                    background: '#6C63FF15', border: 'none', borderRadius: '8px',
-                    padding: '4px 10px', cursor: 'pointer', fontFamily: 'var(--font)',
-                  }}>
-                    Auto-fill last
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Equal preview */}
-        {splitType === SPLIT_TYPES.EQUAL && participants.length > 0 && totalAmt > 0 && (
-          <div style={{
-            padding: '12px 14px', borderRadius: '10px', marginBottom: '16px',
-            background: '#6C63FF10', border: '1px solid #6C63FF30',
-          }}>
-            <span style={{ fontSize: '13px', fontWeight: 600, color: '#6C63FF' }}>
-              ⚖️ Each person pays {formatCurrency(equalShare)}
-            </span>
-          </div>
-        )}
-
-        <button
-          onClick={() => setSheetSplit(false)}
-          style={{
-            width: '100%', height: '48px', borderRadius: '14px',
-            background: 'linear-gradient(135deg,#6C63FF,#3B82F6)',
-            color: '#fff', border: 'none', fontSize: '15px', fontWeight: 700,
-            cursor: 'pointer', fontFamily: 'var(--font)',
-          }}
-        >
-          Done
-        </button>
       </BottomSheet>
     </div>
   );

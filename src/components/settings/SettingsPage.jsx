@@ -313,9 +313,7 @@ export const SettingsPage = () => {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
               <div>
                 <div style={{ fontWeight: 600, fontSize: '15px', color: 'var(--text)' }}>Theme</div>
-                <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                  Choose between Light and Dark interface
-                </div>
+                
               </div>
               <div style={{
                 display: 'flex',
@@ -369,9 +367,7 @@ export const SettingsPage = () => {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 600, fontSize: '15px', color: 'var(--text)' }}>
                   <Coins size={16} color="var(--primary)" /> Default Currency
                 </div>
-                <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                  Base currency format for balances & expenses
-                </div>
+                
               </div>
               <div>
                 <select

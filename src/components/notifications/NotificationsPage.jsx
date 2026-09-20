@@ -348,7 +348,7 @@ export const NotificationsPage = () => {
                         }}
                       >
                         {isReminder
-                          ? `${senderDisplayName} reminded you this is their ${reminderOrdinal} reminder.`
+                          ? `${senderDisplayName} reminded you this is ${reminderOrdinal} reminder.`
                           : notif.message}
                       </p>
                       {!notif.read && (
