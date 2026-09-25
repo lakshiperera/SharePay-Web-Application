@@ -9,7 +9,6 @@ import {
   recordSettlement,
   getPartialPaymentInfo,
   getIncomingSettlementRequests,
-  getGroupSettlementsReceivedByUser,
   requestBalanceSettlement,
   sendBalanceReminder,
   markBalanceAsPaid,
@@ -142,22 +141,7 @@ export const Dashboard = () => {
           settlementsArr.push({ uid, ...balanceData, type: 'settlement' });
         }
       });
-      
-      // Fetch group settlements via service layer (avoids direct inequality query on groupId)
-      const groupSettlements = await getGroupSettlementsReceivedByUser(currentUser.uid);
-      
-      // Fetch user profiles for group settlement payers (payerId) not already in map
-      const missingPayerIds = [...new Set(
-        groupSettlements.map(s => s.payerId).filter(id => id && !map[id])
-      )];
-      if (missingPayerIds.length > 0) {
-        const payerUsers = await Promise.all(missingPayerIds.map(id => getUserById(id)));
-        payerUsers.filter(Boolean).forEach(u => { map[u.id] = u; });
-      }
       setUserMap(map);
-      
-      // Merge group settlements into settlements array
-      settlementsArr.push(...groupSettlements);
       
       // Sort by newest first
       paymentsArr.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));

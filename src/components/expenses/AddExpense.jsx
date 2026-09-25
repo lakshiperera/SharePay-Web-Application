@@ -372,7 +372,7 @@ export const AddExpense = () => {
     <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', background: '#f7f8fa' }}>
       <PageHeader title="Add Expense" onBack={() => navigate(-1)} />
 
-      <div style={{ flex: 1, padding: '16px 14px 120px', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ flex: 1, padding: `16px 14px ${isMobile ? '24px' : '120px'}`, display: 'flex', flexDirection: 'column' }}>
 
         {/* ── 1. WITH WHOM ── */}
         <div style={card}>
@@ -436,6 +436,31 @@ export const AddExpense = () => {
                   onSelectUser={addParticipant}
                   onRemoveUser={removeParticipant}
                 />
+              </div>
+            )}
+
+            {/* Member chips — removable, 1 line horizontal scroll */}
+            {participants.length > 0 && (
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                overflowX: 'auto',
+                flexWrap: 'nowrap',
+                marginTop: '12px',
+                paddingBottom: '2px',
+                scrollbarWidth: 'none',
+                msOverflowStyle: 'none',
+              }}>
+                {participants.map(p => (
+                  <MemberChip
+                    key={p.uid}
+                    participant={p}
+                    isMe={p.uid === currentUser?.uid}
+                    assignedAmount={splitType === SPLIT_TYPES.EQUAL ? getAssignedAmountStr(p) : null}
+                    onRemove={!selectedGroup && p.uid !== currentUser?.uid ? removeParticipant : null}
+                  />
+                ))}
               </div>
             )}
           </div>
@@ -576,30 +601,6 @@ export const AddExpense = () => {
             </div>
           </div>
 
-          {/* Member chips below the paid by and split method line in 1 line */}
-          {participants.length > 0 && (
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              overflowX: 'auto',
-              flexWrap: 'nowrap',
-              padding: '0 16px 16px',
-              scrollbarWidth: 'none',
-              msOverflowStyle: 'none',
-            }}>
-              {participants.map(p => (
-                <MemberChip
-                  key={p.uid}
-                  participant={p}
-                  isMe={p.uid === currentUser?.uid}
-                  assignedAmount={splitType === SPLIT_TYPES.EQUAL ? getAssignedAmountStr(p) : null}
-                  onRemove={!selectedGroup && p.uid !== currentUser?.uid ? removeParticipant : null}
-                />
-              ))}
-            </div>
-          )}
-
           {/* If exact or percentage, reveal per person input UI */}
           {splitType !== SPLIT_TYPES.EQUAL && (
             <div style={{ padding: '0 16px 16px', borderTop: '1px solid #f0f0f0', paddingTop: '14px' }}>
@@ -733,58 +734,91 @@ export const AddExpense = () => {
             </div>
           </div>
         </div>
-
-      </div>
-
-      {/* ── Sticky submit — gradient blue-purple ── */}
-      <div style={{
-        position: 'fixed', bottom: 0,
-        left: isMobile ? 0 : 'var(--sidebar-width)',
-        right: 0,
-        padding: '10px 14px 28px',
-        background: 'linear-gradient(180deg, transparent 0%, #f7f8fa 30%)',
-        pointerEvents: 'none',
-        display: 'flex',
-        justifyContent: 'center',
-        zIndex: 50,
-      }}>
-        <div style={{ width: '100%', maxWidth: 'var(--content-max-width)', pointerEvents: 'all' }}>
+        {/* ── 5. SUBMIT BUTTON (mobile: inline below date; desktop: sticky) ── */}
+        {isMobile && (
           <button
             onClick={handleSubmit}
             disabled={loading}
             style={{
-              width: '100%', height: '54px',
+              alignSelf: 'flex-start',
+              marginTop: '8px',
+              height: '44px',
+              padding: '0 24px',
               background: canSubmit && !loading
                 ? 'linear-gradient(135deg, #6C63FF 0%, #3B82F6 50%, #8B5CF6 100%)'
                 : 'linear-gradient(135deg, #A5B4FC 0%, #93C5FD 50%, #C4B5FD 100%)',
               color: '#fff',
               border: 'none',
-              borderRadius: '14px',
-              fontSize: '16px', fontWeight: 700, fontFamily: 'var(--font)',
+              borderRadius: '12px',
+              fontSize: '14px', fontWeight: 700, fontFamily: 'var(--font)',
               cursor: loading ? 'not-allowed' : 'pointer',
               boxShadow: canSubmit && !loading
-                ? '0 6px 24px rgba(108,99,255,0.35)'
-                : '0 4px 14px rgba(108,99,255,0.2)',
+                ? '0 4px 16px rgba(108,99,255,0.35)'
+                : '0 2px 8px rgba(108,99,255,0.2)',
+              display: 'inline-flex', alignItems: 'center', gap: '8px',
               transition: 'all 0.2s ease',
-              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px',
-              letterSpacing: '0.01em',
             }}
           >
             {loading
-              ? <><Spinner size={18} color="#fff" /><span>Adding…</span></>
-              : <>
-                  <span style={{
-                    width: 26, height: 26, borderRadius: '6px',
-                    background: 'rgba(255,255,255,0.25)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: '18px', fontWeight: 900, lineHeight: 1,
-                  }}>+</span>
-                  <span>Add Expense</span>
-                </>
+              ? <><Spinner size={16} color="#fff" /><span>Adding…</span></>
+              : <><span style={{ fontSize: '18px', lineHeight: 1, fontWeight: 900 }}>+</span><span>Add Expense</span></>
             }
           </button>
-        </div>
+        )}
+
       </div>
+
+      {/* ── Sticky submit (desktop only) ── */}
+      {!isMobile && (
+        <div style={{
+          position: 'fixed', bottom: 0,
+          left: 'var(--sidebar-width)',
+          right: 0,
+          padding: '10px 14px 28px',
+          background: 'linear-gradient(180deg, transparent 0%, #f7f8fa 30%)',
+          pointerEvents: 'none',
+          display: 'flex',
+          justifyContent: 'center',
+          zIndex: 50,
+        }}>
+          <div style={{ width: '100%', maxWidth: 'var(--content-max-width)', pointerEvents: 'all' }}>
+            <button
+              onClick={handleSubmit}
+              disabled={loading}
+              style={{
+                width: '100%', height: '54px',
+                background: canSubmit && !loading
+                  ? 'linear-gradient(135deg, #6C63FF 0%, #3B82F6 50%, #8B5CF6 100%)'
+                  : 'linear-gradient(135deg, #A5B4FC 0%, #93C5FD 50%, #C4B5FD 100%)',
+                color: '#fff',
+                border: 'none',
+                borderRadius: '14px',
+                fontSize: '16px', fontWeight: 700, fontFamily: 'var(--font)',
+                cursor: loading ? 'not-allowed' : 'pointer',
+                boxShadow: canSubmit && !loading
+                  ? '0 6px 24px rgba(108,99,255,0.35)'
+                  : '0 4px 14px rgba(108,99,255,0.2)',
+                transition: 'all 0.2s ease',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px',
+                letterSpacing: '0.01em',
+              }}
+            >
+              {loading
+                ? <><Spinner size={18} color="#fff" /><span>Adding…</span></>
+                : <>
+                    <span style={{
+                      width: 26, height: 26, borderRadius: '6px',
+                      background: 'rgba(255,255,255,0.25)',
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      fontSize: '18px', fontWeight: 900, lineHeight: 1,
+                    }}>+</span>
+                    <span>Add Expense</span>
+                  </>
+              }
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ══════════════════════════════════════════════
           SHEET — Category grid
