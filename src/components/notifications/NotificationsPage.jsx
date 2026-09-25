@@ -12,10 +12,12 @@ import {
   UserMinus,
   Users,
   Receipt,
+  Mail,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
   getNotificationsForUser,
+  getSentNotificationsForUser,
   markNotificationRead,
   markAllNotificationsRead,
   getOrdinalSuffix,
@@ -26,24 +28,48 @@ import toast from 'react-hot-toast';
 
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../../services/firebase';
+import { getUserById } from '../../services/userService';
 
 export const NotificationsPage = () => {
   const navigate = useNavigate();
   const { currentUser } = useAuth();
   const [notifications, setNotifications] = useState([]);
+  const [sentNotifications, setSentNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState('all'); // 'all' | 'unread'
+  const [filter, setFilter] = useState('all'); // 'all' | 'unread' | 'sent'
   const [markingAll, setMarkingAll] = useState(false);
   const [expenseMap, setExpenseMap] = useState({});
+  const [userMap, setUserMap] = useState({});
 
   const loadNotifications = async () => {
     if (!currentUser) return;
     try {
-      const list = await getNotificationsForUser(currentUser.uid, 50);
+      const [list, sentList] = await Promise.all([
+        getNotificationsForUser(currentUser.uid, 50),
+        getSentNotificationsForUser(currentUser.uid, 50),
+      ]);
       setNotifications(list);
+      setSentNotifications(sentList);
 
-      // Fetch descriptions for related expenses
-      const expenseIds = Array.from(new Set(list.map(n => n.relatedExpenseId).filter(Boolean)));
+      const allNotifs = [...list, ...sentList];
+
+      // Fetch user profiles for all recipients and senders
+      const uids = Array.from(
+        new Set(
+          allNotifs
+            .flatMap(n => [n.recipientUid, n.senderUid])
+            .filter(Boolean)
+        )
+      );
+      if (uids.length > 0) {
+        const users = await Promise.all(uids.map(uid => getUserById(uid)));
+        const uMap = {};
+        users.filter(Boolean).forEach(u => { uMap[u.id] = u; });
+        setUserMap(uMap);
+      }
+
+      // Fetch descriptions for related expenses from both received and sent notifications
+      const expenseIds = Array.from(new Set(allNotifs.map(n => n.relatedExpenseId).filter(Boolean)));
       if (expenseIds.length > 0) {
         const entries = await Promise.all(
           expenseIds.map(async (id) => {
@@ -160,6 +186,8 @@ export const NotificationsPage = () => {
   const unreadCount = notifications.filter(n => !n.read).length;
   const filteredNotifications = filter === 'unread'
     ? notifications.filter(n => !n.read)
+    : filter === 'sent'
+    ? sentNotifications
     : notifications;
 
   return (
@@ -168,7 +196,7 @@ export const NotificationsPage = () => {
         title="Notifications"
         onBack={() => navigate(-1)}
         right={
-          unreadCount > 0 ? (
+          filter !== 'sent' && unreadCount > 0 ? (
             <Button
               variant="ghost"
               size="sm"
@@ -255,6 +283,28 @@ export const NotificationsPage = () => {
               </span>
             )}
           </button>
+          <button
+            onClick={() => setFilter('sent')}
+            style={{
+              flex: 1,
+              padding: '8px 12px',
+              border: 'none',
+              borderRadius: 'calc(var(--radius-md) - 2px)',
+              fontWeight: 600,
+              fontSize: '13px',
+              cursor: 'pointer',
+              background: filter === 'sent' ? 'var(--surface)' : 'transparent',
+              color: filter === 'sent' ? 'var(--primary)' : 'var(--text-muted)',
+              boxShadow: filter === 'sent' ? 'var(--shadow-sm)' : 'none',
+              transition: 'all 0.2s ease',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '6px',
+            }}
+          >
+            Sent ({sentNotifications.length})
+          </button>
         </div>
 
         {loading ? (
@@ -263,17 +313,26 @@ export const NotificationsPage = () => {
           </div>
         ) : filteredNotifications.length === 0 ? (
           <EmptyState
-            emoji="🔔"
-            title={filter === 'unread' ? 'No unread notifications' : 'No notifications yet'}
+            emoji={filter === 'sent' ? '✉️' : '🔔'}
+            title={
+              filter === 'unread'
+                ? 'No unread notifications'
+                : filter === 'sent'
+                ? 'No sent emails yet'
+                : 'No notifications yet'
+            }
             subtitle={
               filter === 'unread'
                 ? 'You are all caught up!'
+                : filter === 'sent'
+                ? 'Reminders and settlement requests you send to friends will appear here'
                 : 'Settlement requests, reminders, and group updates will appear here'
             }
           />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {filteredNotifications.map((notif) => {
+              const isSent = filter === 'sent';
               const hasNavigation = Boolean(
                 notif.relatedGroupId ||
                 notif.relatedExpenseId ||
@@ -292,10 +351,26 @@ export const NotificationsPage = () => {
                 requestedDaysAgo = differenceInDays(new Date(), origDate);
               }
 
-              // Reminder custom message wording: "{senderName} reminded you this is their {N}{suffix} reminder"
-              const senderDisplayName = notif.senderName || 'Someone';
+              // Display names and messages
+              const recipientUser = notif.recipientUid ? userMap[notif.recipientUid] : null;
+              const senderUser = notif.senderUid ? userMap[notif.senderUid] : null;
+              const senderDisplayName = notif.senderName || senderUser?.name || senderUser?.email?.split('@')[0] || 'Someone';
+              const recipientDisplayName = notif.recipientName || recipientUser?.name || recipientUser?.email?.split('@')[0] || recipientUser?.phone || 'Friend';
               const reminderOrdinal = notif.reminderCount ? getOrdinalSuffix(notif.reminderCount) : '1st';
               const isReminder = notif.type === 'settle_reminder';
+
+              let displayMessage = notif.message;
+              if (isSent) {
+                if (isReminder) {
+                  displayMessage = `Reminded ${recipientDisplayName} to settle (${reminderOrdinal} reminder).`;
+                } else if (notif.type === 'settle_request') {
+                  displayMessage = `Sent settle request to ${recipientDisplayName} for ${notif.amount ? (notif.currency || 'LKR') + ' ' + notif.amount : 'balance'}.`;
+                } else if (notif.type === 'settle_confirmed') {
+                  displayMessage = `Confirmed ${recipientDisplayName}'s payment of ${notif.amount ? (notif.currency || 'LKR') + ' ' + notif.amount : 'balance'}.`;
+                }
+              } else if (isReminder) {
+                displayMessage = `${senderDisplayName} reminded you this is ${reminderOrdinal} reminder.`;
+              }
 
               return (
                 <Card
@@ -306,8 +381,8 @@ export const NotificationsPage = () => {
                     display: 'flex',
                     alignItems: 'flex-start',
                     gap: '12px',
-                    background: notif.read ? 'var(--surface)' : 'var(--surface2)',
-                    borderColor: notif.read ? 'var(--border)' : 'var(--primary)',
+                    background: (notif.read || isSent) ? 'var(--surface)' : 'var(--surface2)',
+                    borderColor: (notif.read || isSent) ? 'var(--border)' : 'var(--primary)',
                     position: 'relative',
                     cursor: 'pointer',
                   }}
@@ -325,33 +400,42 @@ export const NotificationsPage = () => {
                       flexShrink: 0,
                     }}
                   >
-                    {getNotificationIcon(notif.type)}
+                    {isSent && notif.type === 'settle_reminder' ? (
+                      <Mail size={20} color="#2563EB" />
+                    ) : (
+                      getNotificationIcon(notif.type)
+                    )}
                   </div>
 
                   {/* Content */}
                   <div style={{ flex: 1 }}>
-                    {/* If settle_reminder: show "Requested {N} days ago" above */}
-                    {isReminder && requestedDaysAgo !== null && (
-                      <div style={{ fontSize: '11px', fontWeight: 700, color: '#2563EB', marginBottom: '2px' }}>
-                        Requested {requestedDaysAgo === 0 ? 'today' : `${requestedDaysAgo} day${requestedDaysAgo !== 1 ? 's' : ''} ago`}
+                    {/* If sent: show "Sent to {recipientName}" */}
+                    {isSent ? (
+                      <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--primary)', marginBottom: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <Mail size={12} /> Sent to {recipientDisplayName}
                       </div>
+                    ) : (
+                      /* If settle_reminder: show "Requested {N} days ago" above */
+                      isReminder && requestedDaysAgo !== null && (
+                        <div style={{ fontSize: '11px', fontWeight: 700, color: '#2563EB', marginBottom: '2px' }}>
+                          Requested {requestedDaysAgo === 0 ? 'today' : `${requestedDaysAgo} day${requestedDaysAgo !== 1 ? 's' : ''} ago`}
+                        </div>
+                      )
                     )}
 
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                       <p
                         style={{
                           fontSize: '14px',
-                          fontWeight: notif.read ? 500 : 700,
+                          fontWeight: (notif.read || isSent) ? 500 : 700,
                           color: 'var(--text)',
                           lineHeight: '1.4',
                           margin: 0,
                         }}
                       >
-                        {isReminder
-                          ? `${senderDisplayName} reminded you this is ${reminderOrdinal} reminder.`
-                          : notif.message}
+                        {displayMessage}
                       </p>
-                      {!notif.read && (
+                      {!notif.read && !isSent && (
                         <span
                           style={{
                             width: 8,
@@ -369,7 +453,7 @@ export const NotificationsPage = () => {
                       <div
                         onClick={(e) => {
                           e.stopPropagation();
-                          if (!notif.read) markNotificationRead(notif.id).catch(() => {});
+                          if (!notif.read && !isSent) markNotificationRead(notif.id).catch(() => {});
                           navigate(`/expenses/${notif.relatedExpenseId}`);
                         }}
                         style={{

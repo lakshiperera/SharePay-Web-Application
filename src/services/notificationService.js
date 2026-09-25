@@ -1,4 +1,4 @@
-﻿// src/services/notificationService.js
+// src/services/notificationService.js
 import {
   collection, doc, addDoc, getDocs, updateDoc,
   query, where, orderBy, serverTimestamp, writeBatch, limit, Timestamp,
@@ -54,14 +54,44 @@ export const createNotification = async ({
 
 // ─── Get Notifications for User ───────────────────────────────────────────────
 export const getNotificationsForUser = async (uid, limitCount = 50) => {
-  const q = query(
-    collection(db, 'notifications'),
-    where('recipientUid', '==', uid),
-    orderBy('createdAt', 'desc'),
-    limit(limitCount)
-  );
-  const snap = await getDocs(q);
-  return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  try {
+    const q = query(
+      collection(db, 'notifications'),
+      where('recipientUid', '==', uid)
+    );
+    const snap = await getDocs(q);
+    const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    list.sort((a, b) => {
+      const timeA = a.createdAt?.seconds ? a.createdAt.seconds * 1000 : (a.createdAt ? new Date(a.createdAt).getTime() : 0);
+      const timeB = b.createdAt?.seconds ? b.createdAt.seconds * 1000 : (b.createdAt ? new Date(b.createdAt).getTime() : 0);
+      return timeB - timeA;
+    });
+    return list.slice(0, limitCount);
+  } catch (err) {
+    console.error('Error fetching notifications for user:', err);
+    return [];
+  }
+};
+
+// ─── Get Sent Notifications for User (Sent Emails / Reminders) ────────────────
+export const getSentNotificationsForUser = async (uid, limitCount = 50) => {
+  try {
+    const q = query(
+      collection(db, 'notifications'),
+      where('senderUid', '==', uid)
+    );
+    const snap = await getDocs(q);
+    const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    list.sort((a, b) => {
+      const timeA = a.createdAt?.seconds ? a.createdAt.seconds * 1000 : (a.createdAt ? new Date(a.createdAt).getTime() : 0);
+      const timeB = b.createdAt?.seconds ? b.createdAt.seconds * 1000 : (b.createdAt ? new Date(b.createdAt).getTime() : 0);
+      return timeB - timeA;
+    });
+    return list.slice(0, limitCount);
+  } catch (err) {
+    console.error('Error fetching sent notifications for user:', err);
+    return [];
+  }
 };
 
 // ─── Get Unread Notification Count ───────────────────────────────────────────
@@ -206,6 +236,7 @@ export const notifySettleReminder = async ({
           amount: amount ? parseFloat(amount) : existingDoc.data().amount || null,
           currency: currency || existingDoc.data().currency || 'LKR',
           senderName: senderDisplayName,
+          recipientName: debtorName || existingDoc.data().recipientName || null,
           originalRequestedAt: origReqAt,
           isAutomatic: isAutomatic || existingDoc.data().isAutomatic || false,
         });
