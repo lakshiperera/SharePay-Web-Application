@@ -76,14 +76,17 @@ const BottomSheet = ({ open, onClose, title, children, maxHeight = '85vh' }) => 
   );
 };
 
-// ─── Removable member chip (avatar + name + × only) ──────────────────────────
+// ─── Removable member chip (avatar + × only) ─────────────────────────────────
 const MemberChip = ({ participant, onRemove, isMe, assignedAmount }) => (
-  <div style={{
-    display: 'inline-flex', alignItems: 'center', gap: '6px',
-    padding: '4px 10px 4px 6px', borderRadius: '20px',
-    background: '#f5f5f7', border: '1px solid #e8e8e8',
-    fontSize: '13px', fontWeight: 600, color: '#222',
-  }}>
+  <div
+    title={isMe ? 'You' : participant.name}
+    style={{
+      display: 'inline-flex', alignItems: 'center', gap: '6px',
+      padding: '4px 8px 4px 4px', borderRadius: '20px',
+      background: '#f5f5f7', border: '1px solid #e8e8e8',
+      fontSize: '13px', fontWeight: 600, color: '#222',
+    }}
+  >
     {assignedAmount && (
       <span style={{
         fontSize: '11px',
@@ -97,7 +100,6 @@ const MemberChip = ({ participant, onRemove, isMe, assignedAmount }) => (
       </span>
     )}
     <Avatar name={participant.name} color={participant.color} size={22} />
-    <span>{isMe ? 'You' : participant.name}</span>
     {!isMe && onRemove && (
       <button
         onClick={() => onRemove(participant.uid)}
@@ -458,7 +460,7 @@ export const AddExpense = () => {
                     participant={p}
                     isMe={p.uid === currentUser?.uid}
                     assignedAmount={splitType === SPLIT_TYPES.EQUAL ? getAssignedAmountStr(p) : null}
-                    onRemove={!selectedGroup && p.uid !== currentUser?.uid ? removeParticipant : null}
+                    onRemove={p.uid !== currentUser?.uid ? removeParticipant : null}
                   />
                 ))}
               </div>

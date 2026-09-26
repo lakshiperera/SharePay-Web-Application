@@ -294,12 +294,8 @@ export const ExpenseDetail = () => {
                         paid
                       </p>
                     ) : isSplitSettled ? (
-                      <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '2px 0 0 0', lineHeight: 1.4 }}>
-                        {isMe ? 'You' : displayName} paid {paidByName} {formatCurrency(amount)} for{' '}
-                        <Link to={`/expenses/${expenseId}`} style={{ color: 'var(--primary)', fontWeight: 600, textDecoration: 'none' }}>
-                          {expense.description}
-                        </Link>{' '}
-                        <span style={{ color: 'var(--primary)', fontWeight: 700 }}>· Settled</span>
+                      <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '2px 0 0 0' }}>
+                        {isMe ? 'You' : displayName} paid {paidByName}
                       </p>
                     ) : (
                       <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '2px 0 0 0' }}>
